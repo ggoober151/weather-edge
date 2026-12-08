@@ -1,0 +1,1994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weather Edge</title>
+<!-- Weather Edge (browser edition). Open this file in Chrome, Edge, Safari or Firefox. Everything runs in your browser; settings are kept in this browser's local storage. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
+<style>
+/*
+  VOICE   calm, money-app clarity: one big number, one thin line, lots of white
+  IDEA    a brokerage portfolio screen, where the "stocks" are tomorrow's weather
+  PICTURE the P/L line chart, scrubbable, number above it follows your cursor
+  COLOUR  white ground, ink #0b1220, electric blue #1652f0, loss red #e5484d, cool greys
+  TYPE    Inter (tabular numbers), 4 sizes: 44 / 20 / 15 / 13
+*/
+:root {
+  --bg: #ffffff; --ink: #0b1220; --muted: #6b7385; --line: #e9ecf2; --soft: #f5f7fb;
+  --blue: #1652f0; --blue-2: #e8efff; --blue-ink: #0d3bb8; --red: #e5484d; --red-2: #fdecec; --amber: #b7791f; --amber-2: #fdf5e6;
+  --radius: 14px;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html { scroll-padding-top: 80px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-feature-settings: 'tnum' 1, 'cv11' 1; overflow-x: clip; -webkit-font-smoothing: antialiased; }
+button, input, select { font: inherit; color: inherit; }
+a { color: var(--blue); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* top bar */
+.top { position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.top-in { max-width: 1240px; margin: 0 auto; display: flex; align-items: center; gap: 18px; padding: 10px max(4vw, 16px); }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; letter-spacing: -.01em; white-space: nowrap; }
+.brand svg { flex: none; }
+.tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; flex: 1; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { flex: none; border: 0; background: none; padding: 10px 14px; border-radius: 999px; font-weight: 600; color: var(--muted); cursor: pointer; min-height: 40px; }
+.tab:hover { color: var(--ink); background: var(--soft); }
+.tab[aria-selected=true] { color: var(--blue); background: var(--blue-2); }
+.status { display: flex; gap: 8px; align-items: center; flex: none; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; background: var(--soft); color: var(--muted); }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.pill.run { background: var(--blue-2); color: var(--blue); }
+.pill.run .dot { animation: pulse 1.6s infinite; }
+.pill.live { background: var(--ink); color: #fff; }
+.pill.warn { background: var(--amber-2); color: var(--amber); }
+@keyframes pulse { 50% { opacity: .3; } }
+
+main { max-width: 1240px; margin: 0 auto; padding: 22px max(4vw, 16px) 80px; }
+.view[hidden] { display: none; }
+h1 { font-size: 26px; line-height: 1.15; margin: 4px 0 4px; letter-spacing: -.02em; }
+h2 { font-size: 20px; line-height: 1.2; margin: 0 0 12px; letter-spacing: -.01em; }
+h3 { font-size: 15px; margin: 0 0 8px; }
+.sub { color: var(--muted); margin: 0 0 18px; max-width: 70ch; }
+.small { font-size: 13px; color: var(--muted); }
+.banner { background: var(--amber-2); color: #7a4f12; border-radius: 10px; padding: 10px 14px; margin-bottom: 18px; font-size: 14px; }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 20px; border-radius: 999px; border: 0; font-weight: 700; cursor: pointer; background: var(--blue); color: #fff; white-space: nowrap; }
+.btn:hover { background: var(--blue-ink); }
+.btn.ghost { background: var(--soft); color: var(--ink); }
+.btn.ghost:hover { background: var(--line); }
+.btn.line { background: none; color: var(--blue); box-shadow: inset 0 0 0 1.5px var(--blue); }
+.btn.danger { background: var(--red-2); color: var(--red); }
+.btn.sm { min-height: 36px; padding: 0 14px; font-size: 14px; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+:focus-visible { outline: 2.5px solid var(--blue); outline-offset: 2px; }
+
+/* home grid */
+.home { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 40px; }
+@media (max-width: 960px) { .home { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
+.kicker { color: var(--muted); font-weight: 600; font-size: 14px; }
+.big { font-size: clamp(36px, 6vw, 48px); font-weight: 700; letter-spacing: -.03em; line-height: 1.05; margin: 4px 0 6px; }
+.chg { font-weight: 600; }
+.up { color: var(--blue); } .down { color: var(--red); }
+.fig { position: relative; height: 300px; margin: 18px 0 8px; touch-action: pan-y; }
+.fig svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.fig .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 20px; }
+.ranges { display: flex; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 18px; }
+.range { border: 0; background: none; font-weight: 700; font-size: 13px; padding: 7px 12px; border-radius: 8px; color: var(--muted); cursor: pointer; min-height: 36px; }
+.range[aria-pressed=true] { background: var(--blue-2); color: var(--blue); }
+
+.control { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; padding: 16px 18px; border-radius: var(--radius); background: var(--soft); margin-bottom: 28px; }
+.control .msg { flex: 1 1 240px; }
+.control .msg b { display: block; }
+.control .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* side cards */
+.card { border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; margin-bottom: 16px; }
+.card h3 { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.meter { height: 8px; border-radius: 999px; background: var(--soft); overflow: hidden; margin: 10px 0 8px; }
+.meter i { display: block; height: 100%; background: var(--blue); border-radius: inherit; transition: width .4s; }
+.meter.warn i { background: var(--red); }
+.kv { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 14px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; text-align: right; font-weight: 600; white-space: nowrap; }
+.goal-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--soft); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.chip.hit { background: var(--blue-2); color: var(--blue); }
+.chip.loss { background: var(--red-2); color: var(--red); }
+.chip button { border: 0; background: none; cursor: pointer; padding: 0 0 0 2px; color: inherit; font-size: 15px; line-height: 1; min-height: 24px; }
+
+/* stock-like rows */
+.rows { border-top: 1px solid var(--line); }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 13px 2px; border-bottom: 1px solid var(--line); }
+.row .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .s { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .r { text-align: right; white-space: nowrap; }
+.row .r b { display: block; }
+.empty-row { padding: 18px 2px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.section-head { display: flex; justify-content: space-between; align-items: baseline; margin: 6px 0 6px; gap: 10px; }
+.section-head a { font-weight: 600; font-size: 14px; text-decoration: none; cursor: pointer; }
+
+/* tables */
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 10px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 12px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.n, th.n { text-align: right; white-space: nowrap; }
+td .t { font-weight: 600; }
+td .s { font-size: 13px; color: var(--muted); }
+.badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; background: var(--soft); color: var(--muted); }
+.badge.Medium, .badge.ok { background: var(--blue-2); color: var(--blue); }
+.badge.High, .badge.Extreme, .badge.Severe { background: var(--red-2); color: var(--red); }
+.badge.Low, .badge.Moderate { background: var(--amber-2); color: var(--amber); }
+.badge.YES { background: var(--blue-2); color: var(--blue); }
+.badge.NO { background: #eef0f4; color: var(--ink); }
+.cbar { display: flex; align-items: center; gap: 8px; min-width: 120px; }
+.cbar .meter { flex: 1; margin: 0; height: 6px; }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
+.toolbar { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; }
+.errors { background: var(--red-2); color: #9b2226; border-radius: 10px; padding: 10px 14px; font-size: 13px; margin: 0 0 16px; }
+.errors ul { margin: 4px 0 0; padding-left: 18px; }
+.log { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.log li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.log time { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.log .good { color: var(--blue-ink); } .log .error { color: var(--red); } .log .warn { color: var(--amber); }
+
+/* settings */
+.settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 900px) { .settings { grid-template-columns: minmax(0, 1fr); } }
+.field { display: grid; gap: 6px; margin-bottom: 14px; }
+.field label { font-weight: 600; font-size: 14px; }
+.field .hint { font-size: 13px; color: var(--muted); }
+.input { min-height: 44px; border: 1.5px solid var(--line); border-radius: 10px; padding: 0 12px; font-size: 16px; background: #fff; width: 100%; }
+.input:focus { border-color: var(--blue); outline: none; }
+.money { position: relative; } .money::before { content: '$'; position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.money .input { padding-left: 24px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.seg { display: inline-flex; background: var(--soft); border-radius: 999px; padding: 4px; gap: 4px; }
+.seg button { border: 0; background: none; border-radius: 999px; padding: 8px 18px; font-weight: 700; cursor: pointer; min-height: 38px; color: var(--muted); }
+.seg button[aria-pressed=true] { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(11,18,32,.12); }
+.seg button.live[aria-pressed=true] { background: var(--ink); color: #fff; }
+.steps { margin: 0 0 14px; padding-left: 20px; }
+.steps li { margin-bottom: 8px; }
+.note { background: var(--soft); border-radius: 10px; padding: 12px 14px; font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+.toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; font-weight: 600; font-size: 14px; }
+.toggle input { width: 20px; height: 20px; accent-color: var(--blue); }
+.keystate { display: flex; align-items: center; gap: 8px; font-weight: 600; margin-bottom: 12px; }
+
+/* modal + toast */
+.modal { position: fixed; inset: 0; background: rgba(11,18,32,.45); display: grid; place-items: center; z-index: 50; padding: 16px; }
+.modal[hidden] { display: none; }
+.modal .box { background: #fff; border-radius: 18px; padding: 24px; max-width: 440px; width: 100%; box-shadow: 0 20px 60px rgba(11,18,32,.25); }
+.modal .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; flex-wrap: wrap; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 12px 18px; border-radius: 12px; font-weight: 600; z-index: 60; max-width: min(92vw, 520px); box-shadow: 0 10px 30px rgba(11,18,32,.25); }
+.toast.err { background: var(--red); }
+.toast[hidden] { display: none; }
+
+@media (max-width: 700px) {
+  .top-in { flex-wrap: wrap; gap: 8px 12px; }
+  .tabs { order: 3; flex-basis: 100%; }
+  .status { margin-left: auto; }
+  .fig { height: 220px; }
+  table { font-size: 13px; }
+  .stack thead { display: none; }
+  .stack tr { display: grid; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .stack td { display: flow-root; border: 0; padding: 3px 0 3px 8em; text-align: start; }
+  .stack td::before { content: attr(data-l); float: left; width: 7.5em; margin-left: -8em; color: var(--muted); font-size: 12px; }
+  .stack td.n { text-align: start; }
+  .stack td:empty { display: none; }
+}
+
+</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%231652f0'/%3E%3Cpath d='M7 21l6-6 4 4 8-9' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <div class="brand">
+      <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#1652f0"/><path d="M7 21l6-6 4 4 8-9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Weather Edge
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button class="tab" role="tab" data-tab="home" aria-selected="true">Home</button>
+      <button class="tab" role="tab" data-tab="weather">Weather</button>
+      <button class="tab" role="tab" data-tab="scouted">Scouted</button>
+      <button class="tab" role="tab" data-tab="positions">Positions</button>
+      <button class="tab" role="tab" data-tab="activity">Activity</button>
+      <button class="tab" role="tab" data-tab="settings">Settings</button>
+    </nav>
+    <div class="status"><span id="modePill" class="pill">Paper</span><span id="runPill" class="pill"><span class="dot"></span><span>Paused</span></span></div>
+  </div>
+</header>
+
+<main>
+  <div id="demoBanner" class="banner" hidden>Demo data is on: the markets, weather and fills here are made up so you can try the app. Turn it off in <a data-goto="settings" href="#settings">Settings → Connections</a>.</div>
+  <div id="connBanner" class="errors" hidden></div>
+
+  <!-- HOME -->
+  <section class="view" id="view-home">
+    <div class="home">
+      <div>
+        <div class="kicker" id="pnlLabel">Total profit / loss</div>
+        <div class="big" id="pnlBig">$0.00</div>
+        <div class="chg" id="pnlChg">—</div>
+        <div class="fig" id="chart"><svg id="chartSvg" role="img" aria-label="Profit and loss over time"></svg><div class="empty" id="chartEmpty" hidden>Your profit/loss line appears here after the first trade.</div></div>
+        <div class="ranges" role="group" aria-label="Chart range">
+          <button class="range" data-range="1D">1D</button><button class="range" data-range="1W">1W</button><button class="range" data-range="1M">1M</button><button class="range" data-range="ALL" aria-pressed="true">All</button>
+        </div>
+        <div class="control" id="control"></div>
+        <div class="section-head"><h2>Live positions</h2><a data-goto="positions">See all</a></div>
+        <div class="rows" id="homePositions"></div>
+        <div class="section-head" style="margin-top:28px"><h2>Top scouted trades</h2><a data-goto="scouted">See all</a></div>
+        <div class="rows" id="homeScouted"></div>
+      </div>
+      <aside>
+        <div class="card">
+          <h3>Spending budget <span class="small" id="cycleLbl"></span></h3>
+          <div class="big" style="font-size:30px" id="budgetLeft">$20.00</div>
+          <div class="small" id="budgetOf">left of $20.00</div>
+          <div class="meter" id="budgetMeter"><i style="width:0%"></i></div>
+          <dl class="kv"><dt>Spent</dt><dd id="budgetSpent">$0.00</dd><dt>Max per trade</dt><dd id="budgetPer">$3.00</dd></dl>
+        </div>
+        <div class="card">
+          <h3>Benchmarks <a class="small" data-goto="settings" style="cursor:pointer">Edit</a></h3>
+          <div id="goalBox"></div>
+        </div>
+        <div class="card">
+          <h3>Stats</h3>
+          <dl class="kv" id="stats"></dl>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- WEATHER -->
+  <section class="view" id="view-weather" hidden>
+    <h1>Top weather events, coming up</h1>
+    <p class="sub">National Weather Service alerts plus forecasts for cities that have Polymarket weather markets. Certainty comes from NWS alert certainty, or from how strongly the NWS forecast and four global models (GFS, ECMWF, ICON, GEM) point to one outcome.</p>
+    <div id="wxErrors"></div>
+    <div class="scroll"><table class="stack"><thead><tr><th>Event</th><th>Where</th><th>Certainty</th><th class="n">Time till change</th><th>Polymarket odds</th></tr></thead><tbody id="wxBody"></tbody></table></div>
+  </section>
+
+  <!-- SCOUTED -->
+  <section class="view" id="view-scouted" hidden>
+    <div class="toolbar">
+      <div><h1>Scouted trades</h1><p class="sub" style="margin:0">Every outcome we could price, compared with the forecast. <b>Ready</b> means it passes your medium-risk rules, and the auto-trader buys from the top of that list.</p></div>
+      <button class="btn ghost sm" id="scanNow">Scan now</button>
+    </div>
+    <div class="filters" role="group" aria-label="Filter"><button class="range" data-f="ready" aria-pressed="true">Ready</button><button class="range" data-f="medium">Medium risk</button><button class="range" data-f="all">All</button></div>
+    <div class="small" id="scanInfo" style="margin-bottom:8px"></div>
+    <div class="scroll"><table class="stack"><thead><tr><th>Market</th><th>Side</th><th class="n">Price</th><th class="n">Model chance</th><th class="n">Edge</th><th>Risk</th><th class="n">Resolves</th><th>Status</th></tr></thead><tbody id="scoutBody"></tbody></table></div>
+  </section>
+
+  <!-- POSITIONS -->
+  <section class="view" id="view-positions" hidden>
+    <h1>Positions</h1>
+    <p class="sub" id="posSub">Positions opened by the auto-trader.</p>
+    <div class="scroll"><table class="stack"><thead><tr><th>Market</th><th>Side</th><th class="n">Shares</th><th class="n">Avg price</th><th class="n">Cost</th><th class="n">Now</th><th class="n">P/L</th><th>Status</th></tr></thead><tbody id="posBody"></tbody></table></div>
+    <div id="acctWrap" hidden>
+      <h2 style="margin-top:32px">Everything in your Polymarket US account</h2>
+      <div class="small" id="acctInfo" style="margin-bottom:8px"></div>
+      <div class="scroll"><table class="stack"><thead><tr><th>Market</th><th>Side</th><th class="n">Shares</th><th class="n">Cost</th><th class="n">Value</th><th class="n">P/L</th><th>Source</th></tr></thead><tbody id="acctBody"></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- ACTIVITY -->
+  <section class="view" id="view-activity" hidden>
+    <h1>Activity</h1>
+    <h2 style="margin-top:18px">Trades made</h2>
+    <div class="scroll"><table class="stack"><thead><tr><th>Time</th><th>Market</th><th>Side</th><th class="n">Shares</th><th class="n">Price</th><th class="n">Cost</th><th class="n">Model</th><th>Result</th></tr></thead><tbody id="tradeBody"></tbody></table></div>
+    <h2 style="margin-top:32px">Engine log</h2>
+    <ul class="log" id="logList"></ul>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="view" id="view-settings" hidden>
+    <h1>Settings</h1>
+    <p class="sub">Changes apply on the next scan. Limits are checked before every order.</p>
+    <div class="settings">
+      <div>
+        <div class="card">
+          <h3>Polymarket US API key</h3>
+          <div class="keystate" id="keyState"></div>
+          <div class="field"><label for="keyId">Key ID</label><input class="input" id="keyId" autocomplete="off" spellcheck="false" placeholder="Paste your Key ID"></div>
+          <div class="field"><label for="keySecret">Secret key</label><input class="input" id="keySecret" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your Secret Key"><span class="hint">Used only in this browser to sign requests to Polymarket. It is never sent anywhere else.</span></div>
+          <label class="toggle"><input type="checkbox" id="rememberKey"> Remember key in this browser</label>
+          <p class="small" style="margin:-6px 0 12px">If this is off, you re-enter the key each time you open the page. Only turn it on if this is your own computer and nobody else uses this browser profile.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="saveKey">Save &amp; test key</button><button class="btn danger" id="clearKey" hidden>Remove key</button></div>
+        </div>
+        <div class="card">
+          <h3>How to get your API key</h3>
+          <ol class="steps">
+            <li>Download the <b>Polymarket US</b> app (iPhone) and create an account.</li>
+            <li>Finish identity verification (KYC) in the app and wait for approval, which shows in the app.</li>
+            <li>Add funds to your Polymarket US account.</li>
+            <li>On a computer, go to <a href="https://polymarket.us/developer" target="_blank" rel="noopener">polymarket.us/developer</a> and sign in <b>with the same method you used in the app</b> (Apple, Google or email).</li>
+            <li>Click to create an API key. You get a <b>Key ID</b> and a <b>Secret Key</b>.</li>
+            <li>Copy the Secret Key right away: it is shown only once. Paste both into the boxes above and press <b>Save &amp; test key</b>.</li>
+          </ol>
+          <div class="note">This app trades on <b>Polymarket US</b>, the CFTC-regulated exchange for US residents. The global polymarket.com site uses a different, wallet-based API and blocks US users from trading. If a key stops working, revoke it and make a new one at polymarket.us/developer. Questions: support@polymarket.us.</div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h3>Connections <button class="btn ghost sm" id="checkConn">Test again</button></h3>
+          <p class="small" style="margin:0 0 10px">This page talks to each source directly from your browser.</p>
+          <div class="rows" id="connList"></div>
+          <label class="toggle" style="margin-top:10px"><input type="checkbox" id="demoToggle"> Use demo data (made-up markets, no API key needed)</label>
+          <details style="margin-top:6px"><summary class="small" style="cursor:pointer">Advanced: market-data proxy</summary>
+            <p class="small">Only needed if your browser can't reach Polymarket US market data. Requests for public prices go through this address. Your API key and orders never use it. Use <code>{url}</code> where the target address goes, e.g. <code>https://your-proxy.example/?url={url}</code>. Leave blank to connect directly.</p>
+            <div style="display:flex;gap:8px"><input class="input" id="dataProxy" placeholder="https://…" spellcheck="false" autocomplete="off"><button class="btn sm" id="saveProxy" style="min-height:44px">Save</button></div>
+          </details>
+        </div>
+        <div class="card">
+          <h3>Trading mode</h3>
+          <div class="seg" role="group" aria-label="Trading mode"><button data-mode="paper">Paper (simulated)</button><button data-mode="live" class="live">Live (real money)</button></div>
+          <p class="small" style="margin:10px 0 0">Paper mode runs the same strategy with simulated fills at real prices, so you can watch it work before risking money. Paper and live keep separate budgets and histories.</p>
+        </div>
+        <div class="card">
+          <h3>Spending limits</h3>
+          <div class="two">
+            <div class="field"><label for="maxPerTrade">Max per trade</label><div class="money"><input class="input" id="maxPerTrade" type="number" min="0.5" step="0.5" inputmode="decimal"></div></div>
+            <div class="field"><label for="totalLimit">Total spending limit</label><div class="money"><input class="input" id="totalLimit" type="number" min="1" step="1" inputmode="decimal"></div></div>
+          </div>
+          <p class="small" style="margin:0 0 12px">When the total is used up, trading stops until you resume. To resume, raise the limit or start a new budget. Open positions are kept.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="saveLimits">Save limits</button><button class="btn ghost" id="newBudget">Start new budget</button></div>
+        </div>
+        <div class="card">
+          <h3>Benchmarks</h3>
+          <p class="small" style="margin:0 0 10px">The trader pauses when total P/L reaches a goal. Use a negative amount (e.g. −5) for a loss limit.</p>
+          <div class="goal-list" id="goalEdit"></div>
+          <div style="display:flex;gap:8px;margin-top:12px"><div class="money" style="flex:1"><input class="input" id="goalInput" type="number" step="0.5" placeholder="e.g. 5 or -5"></div><button class="btn sm" id="addGoal" style="min-height:44px">Add</button></div>
+          <button class="btn ghost sm" id="rearm" style="margin-top:10px">Re-arm reached goals</button>
+        </div>
+        <div class="card">
+          <h3>Strategy (medium risk)</h3>
+          <div class="two">
+            <div class="field"><label for="priceMin">Min price</label><input class="input" id="priceMin" type="number" step="0.01" min="0.02" max="0.97"></div>
+            <div class="field"><label for="priceMax">Max price</label><input class="input" id="priceMax" type="number" step="0.01" min="0.03" max="0.98"></div>
+            <div class="field"><label for="minProb">Min model chance (%)</label><input class="input" id="minProb" type="number" step="1" min="30" max="99"></div>
+            <div class="field"><label for="minEdge">Min edge (pts)</label><input class="input" id="minEdge" type="number" step="1" min="0" max="50"></div>
+            <div class="field"><label for="maxHours">Resolves within (hours)</label><input class="input" id="maxHours" type="number" step="1" min="1" max="240"></div>
+            <div class="field"><label for="scanMinutes">Scan every (minutes)</label><input class="input" id="scanMinutes" type="number" step="1" min="2" max="120"></div>
+            <div class="field"><label for="perScan">Trades per scan</label><input class="input" id="perScan" type="number" step="1" min="1" max="5"></div>
+          </div>
+          <label class="toggle"><input type="checkbox" id="allowNo"> Allow buying NO</label>
+          <p class="small">Price is what one share of the side you buy costs (it pays $1 if right). A 0.30–0.80 band skips long shots and near-certain low-payout bets.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="saveStrategy">Save strategy</button><button class="btn danger" id="resetPaper">Reset paper account</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="box"><h2 id="modalTitle"></h2><div id="modalBody" class="small" style="font-size:15px;color:var(--ink)"></div><div class="acts"><button class="btn ghost" id="modalNo">Cancel</button><button class="btn" id="modalYes">Confirm</button></div></div></div>
+<div class="toast" id="toast" hidden></div>
+<script>
+{
+const __m = {};
+const require = (n) => __m[n.replace(/^\.\//, "").replace(/\.js$/, "")];
+__m.store = (() => { const module = { exports: {} };
+// Browser storage (localStorage). Demo data is kept apart from real data.
+const DEMO = (() => { try { return localStorage.getItem('we:demo') === '1'; } catch { return false; } })();
+const PREFIX = DEMO ? 'we-demo:' : 'we:';
+const memory = {};
+
+function load(name, defaults) {
+  try {
+    const txt = localStorage.getItem(PREFIX + name) ?? memory[name];
+    if (!txt) return structuredClone(defaults);
+    return deepMerge(structuredClone(defaults), JSON.parse(txt));
+  } catch {
+    return structuredClone(defaults);
+  }
+}
+
+function save(name, obj) {
+  const txt = JSON.stringify(obj);
+  memory[name] = txt;
+  try { localStorage.setItem(PREFIX + name, txt); } catch { /* storage full or blocked: keep in memory */ }
+}
+
+function remove(name) {
+  delete memory[name];
+  try { localStorage.removeItem(PREFIX + name); } catch { /* none */ }
+}
+
+function setDemo(on) {
+  try { if (on) localStorage.setItem('we:demo', '1'); else localStorage.removeItem('we:demo'); } catch { /* none */ }
+}
+
+function deepMerge(base, extra) {
+  if (!extra || typeof extra !== 'object' || Array.isArray(extra)) return extra ?? base;
+  for (const [k, v] of Object.entries(extra)) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) base[k] = deepMerge(base[k], v);
+    else base[k] = v;
+  }
+  return base;
+}
+
+module.exports = { load, save, remove, setDemo, DEMO };
+
+return module.exports; })();
+__m.polymarket = (() => { const module = { exports: {} };
+// Polymarket US client (the CFTC-regulated US exchange).
+// Docs: https://docs.polymarket.us  — public data on gateway.polymarket.us,
+// trading on api.polymarket.us signed with your Ed25519 API key.
+const GATEWAY = 'https://gateway.polymarket.us';
+const API = 'https://api.polymarket.us';
+const ED25519_PKCS8_PREFIX = Uint8Array.from([0x30,0x2e,0x02,0x01,0x00,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x04,0x22,0x04,0x20]);
+const enc = new TextEncoder();
+let dataProxy = ''; // optional, public market data only
+
+let creds = null; // { keyId, sign }
+
+function num(x) {
+  if (x == null || x === '') return NaN;
+  if (typeof x === 'object') return parseFloat(x.value);
+  return parseFloat(x);
+}
+
+const b64decode = (s) => Uint8Array.from(atob(String(s).trim().replace(/-/g, '+').replace(/_/g, '/').replace(/\s+/g, '')), (c) => c.charCodeAt(0));
+const b64encode = (u8) => btoa(String.fromCharCode(...u8));
+
+// Ed25519 signing with the browser's built-in WebCrypto; falls back to the audited @noble/ed25519 library.
+async function setKeys(keyId, secret) {
+  if (!keyId || !secret) { creds = null; return; }
+  let raw;
+  try { raw = b64decode(secret); } catch { throw new Error('Secret key is not valid base64. Paste it exactly as Polymarket showed it.'); }
+  if (raw.length < 32) throw new Error('Secret key looks too short. Paste the full Secret Key exactly as shown.');
+  const seed = raw.slice(0, 32);
+  let sign;
+  try {
+    const der = new Uint8Array(48); der.set(ED25519_PKCS8_PREFIX); der.set(seed, 16);
+    const key = await crypto.subtle.importKey('pkcs8', der, { name: 'Ed25519' }, false, ['sign']);
+    sign = async (msg) => new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, key, msg));
+    await sign(enc.encode('test'));
+  } catch {
+    const ed = await import('https://cdn.jsdelivr.net/npm/@noble/ed25519@2.1.0/+esm');
+    sign = (msg) => ed.signAsync(msg, seed);
+  }
+  creds = { keyId: String(keyId).trim(), sign };
+}
+
+function hasKeys() { return !!creds; }
+function setProxy(p) { dataProxy = String(p || '').trim(); }
+
+async function authHeaders(method, path) {
+  if (!creds) throw new Error('No Polymarket US API key saved.');
+  const ts = String(Date.now());
+  const sig = b64encode(await creds.sign(enc.encode(ts + method + path)));
+  return { 'X-PM-Access-Key': creds.keyId, 'X-PM-Timestamp': ts, 'X-PM-Signature': sig };
+}
+
+async function request(url, opts = {}) {
+  let res;
+  try { res = await fetch(url, { ...opts, signal: AbortSignal.timeout(15000) }); }
+  catch (e) { throw new Error(e.name === 'TimeoutError' ? 'timed out' : 'browser could not reach ' + new URL(url).host + ' (offline, or the site blocks requests from web pages)'); }
+  const text = await res.text();
+  let body;
+  try { body = text ? JSON.parse(text) : {}; } catch { body = { raw: text }; }
+  if (!res.ok) {
+    const msg = body?.message || body?.error || body?.raw || res.statusText;
+    const err = new Error(`Polymarket ${res.status}: ${String(msg).slice(0, 200)}`);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
+function qs(params = {}) {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v == null) continue;
+    if (Array.isArray(v)) v.forEach((x) => u.append(k, x));
+    else u.append(k, v);
+  }
+  const s = u.toString();
+  return s ? '?' + s : '';
+}
+
+// ---------- public market data ----------
+const pub = (path, params) => {
+  const url = GATEWAY + path + qs(params);
+  const via = !dataProxy ? url : dataProxy.includes('{url}') ? dataProxy.replace('{url}', encodeURIComponent(url)) : dataProxy + url;
+  return request(via);
+};
+
+async function search(query, limit = 50) {
+  const r = await pub('/v1/search', { query, limit });
+  return r.events || [];
+}
+async function events(params) {
+  const r = await pub('/v1/events', params);
+  return r.events || [];
+}
+async function bbo(slug) {
+  const r = await pub(`/v1/markets/${encodeURIComponent(slug)}/bbo`);
+  const m = r.marketData || r;
+  return {
+    bid: num(m.bestBid),
+    ask: num(m.bestAsk),
+    last: num(m.lastTradePx),
+    current: num(m.currentPx),
+    settlement: num(m.settlementPx),
+    bidShares: num(m.bidShares),
+    askShares: num(m.askShares),
+    state: m.state || '',
+  };
+}
+
+// ---------- authenticated ----------
+async function priv(method, path, body) {
+  const headers = { ...(await authHeaders(method, path)) };
+  if (body) headers['content-type'] = 'application/json';
+  return request(API + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+}
+
+const balances = () => priv('GET', '/v1/account/balances');
+const positions = () => priv('GET', '/v1/portfolio/positions');
+const previewOrder = (req) => priv('POST', '/v1/order/preview', { request: req });
+const createOrder = (req) => priv('POST', '/v1/orders', req);
+const getOrder = (id) => priv('GET', `/v1/order/${encodeURIComponent(id)}`);
+
+module.exports = { setProxy, setKeys, hasKeys, search, events, bbo, balances, positions, previewOrder, createOrder, getOrder, num };
+
+return module.exports; })();
+__m.weather = (() => { const module = { exports: {} };
+// Weather data from reputable public sources:
+//  • National Weather Service (api.weather.gov): official forecasts, station observations, active alerts
+//  • Open-Meteo (api.open-meteo.com): GFS (NOAA), ECMWF, ICON (DWD) and GEM (Canada) model runs,
+//    used to measure how much the models agree (= forecast certainty)
+const UA = 'WeatherEdge/1.0 (personal forecast dashboard)';
+const NWS = 'https://api.weather.gov';
+const MODELS = ['gfs_seamless', 'ecmwf_ifs025', 'icon_seamless', 'gem_seamless'];
+const MODEL_NAMES = { gfs_seamless: 'GFS', ecmwf_ifs025: 'ECMWF', icon_seamless: 'ICON', gem_seamless: 'GEM' };
+
+// Settlement stations Polymarket weather markets typically use (airport METAR sites).
+const CITIES = [
+  { id: 'nyc', name: 'New York City', st: 'NY', station: 'KLGA', lat: 40.7769, lon: -73.874, alias: ['nyc', 'new york', 'new york city', 'manhattan', 'laguardia'] },
+  { id: 'chi', name: 'Chicago', st: 'IL', station: 'KORD', lat: 41.9786, lon: -87.9048, alias: ['chicago', 'ohare', "o'hare"] },
+  { id: 'dal', name: 'Dallas', st: 'TX', station: 'KDAL', lat: 32.8471, lon: -96.8518, alias: ['dallas', 'dfw'] },
+  { id: 'mia', name: 'Miami', st: 'FL', station: 'KMIA', lat: 25.7959, lon: -80.287, alias: ['miami'] },
+  { id: 'lax', name: 'Los Angeles', st: 'CA', station: 'KLAX', lat: 33.9425, lon: -118.4081, alias: ['los angeles', 'la', 'l.a.'] },
+  { id: 'aus', name: 'Austin', st: 'TX', station: 'KAUS', lat: 30.1945, lon: -97.6699, alias: ['austin'] },
+  { id: 'den', name: 'Denver', st: 'CO', station: 'KDEN', lat: 39.8561, lon: -104.6737, alias: ['denver'] },
+  { id: 'phl', name: 'Philadelphia', st: 'PA', station: 'KPHL', lat: 39.8729, lon: -75.2437, alias: ['philadelphia', 'philly'] },
+  { id: 'phx', name: 'Phoenix', st: 'AZ', station: 'KPHX', lat: 33.4342, lon: -112.0116, alias: ['phoenix'] },
+  { id: 'sea', name: 'Seattle', st: 'WA', station: 'KSEA', lat: 47.4502, lon: -122.3088, alias: ['seattle'] },
+  { id: 'atl', name: 'Atlanta', st: 'GA', station: 'KATL', lat: 33.6407, lon: -84.4277, alias: ['atlanta'] },
+  { id: 'hou', name: 'Houston', st: 'TX', station: 'KHOU', lat: 29.6454, lon: -95.2789, alias: ['houston'] },
+  { id: 'bos', name: 'Boston', st: 'MA', station: 'KBOS', lat: 42.3656, lon: -71.0096, alias: ['boston'] },
+  { id: 'msp', name: 'Minneapolis', st: 'MN', station: 'KMSP', lat: 44.8848, lon: -93.2223, alias: ['minneapolis', 'twin cities'] },
+  { id: 'dca', name: 'Washington DC', st: 'DC', station: 'KDCA', lat: 38.8512, lon: -77.0402, alias: ['washington', 'washington dc', 'washington d.c.', 'dc', 'd.c.'] },
+  { id: 'sfo', name: 'San Francisco', st: 'CA', station: 'KSFO', lat: 37.6213, lon: -122.379, alias: ['san francisco', 'sf'] },
+  { id: 'las', name: 'Las Vegas', st: 'NV', station: 'KLAS', lat: 36.084, lon: -115.1537, alias: ['las vegas', 'vegas'] },
+  { id: 'msy', name: 'New Orleans', st: 'LA', station: 'KMSY', lat: 29.9934, lon: -90.258, alias: ['new orleans'] },
+  { id: 'sat', name: 'San Antonio', st: 'TX', station: 'KSAT', lat: 29.5337, lon: -98.4698, alias: ['san antonio'] },
+  { id: 'dtw', name: 'Detroit', st: 'MI', station: 'KDTW', lat: 42.2162, lon: -83.3554, alias: ['detroit'] },
+  { id: 'bna', name: 'Nashville', st: 'TN', station: 'KBNA', lat: 36.1263, lon: -86.6774, alias: ['nashville'] },
+  { id: 'clt', name: 'Charlotte', st: 'NC', station: 'KCLT', lat: 35.214, lon: -80.9431, alias: ['charlotte'] },
+  { id: 'okc', name: 'Oklahoma City', st: 'OK', station: 'KOKC', lat: 35.3931, lon: -97.6007, alias: ['oklahoma city', 'okc'] },
+  { id: 'mci', name: 'Kansas City', st: 'MO', station: 'KMCI', lat: 39.2976, lon: -94.7139, alias: ['kansas city'] },
+  { id: 'stl', name: 'St. Louis', st: 'MO', station: 'KSTL', lat: 38.7487, lon: -90.37, alias: ['st. louis', 'st louis', 'saint louis'] },
+  { id: 'slc', name: 'Salt Lake City', st: 'UT', station: 'KSLC', lat: 40.7899, lon: -111.9791, alias: ['salt lake city', 'salt lake'] },
+  { id: 'pdx', name: 'Portland', st: 'OR', station: 'KPDX', lat: 45.5898, lon: -122.5951, alias: ['portland'] },
+  { id: 'tpa', name: 'Tampa', st: 'FL', station: 'KTPA', lat: 27.9755, lon: -82.5332, alias: ['tampa'] },
+  { id: 'mco', name: 'Orlando', st: 'FL', station: 'KMCO', lat: 28.4312, lon: -81.3081, alias: ['orlando'] },
+];
+
+function findCity(text) {
+  if (!text) return null;
+  const t = ' ' + String(text).toLowerCase().replace(/[^a-z0-9.' ]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  let best = null;
+  for (const c of CITIES) {
+    for (const a of c.alias) {
+      if (t.includes(' ' + a + ' ') && (!best || a.length > best.len)) best = { city: c, len: a.length };
+    }
+  }
+  return best?.city || null;
+}
+
+const cache = new Map();
+async function cached(key, ttlMs, fn) {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.t < ttlMs) return hit.v;
+  const v = await fn();
+  cache.set(key, { t: Date.now(), v });
+  return v;
+}
+
+async function getJSON(url, headers = {}) {
+  const res = await fetch(url, { headers: { accept: 'application/geo+json', ...headers }, signal: AbortSignal.timeout(15000) }).catch((e) => { throw new Error(e.name === 'TimeoutError' ? 'timed out' : 'could not connect'); });
+  if (!res.ok) throw new Error(`${new URL(url).host} ${res.status}`);
+  return res.json();
+}
+
+function localParts(tz, d = new Date()) {
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' });
+  const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) };
+}
+
+const cToF = (c) => (c * 9) / 5 + 32;
+
+// ---------- NWS alerts ----------
+async function alerts() {
+  return cached('alerts', 5 * 60e3, async () => {
+    const j = await getJSON(`${NWS}/alerts/active?status=actual&message_type=alert,update`);
+    return (j.features || []).map((f) => {
+      const p = f.properties || {};
+      return {
+        id: p.id || f.id,
+        event: p.event || 'Alert',
+        area: p.areaDesc || '',
+        severity: p.severity || 'Unknown',
+        certainty: p.certainty || 'Unknown',
+        urgency: p.urgency || 'Unknown',
+        onset: p.onset || p.effective || p.sent,
+        ends: p.ends || p.expires,
+        headline: p.headline || '',
+        sender: p.senderName || 'National Weather Service',
+        states: [...new Set((p.geocode?.UGC || []).map((u) => u.slice(0, 2)))],
+      };
+    });
+  });
+}
+
+// ---------- per-city forecast bundle ----------
+async function cityForecast(city, stationOverride) {
+  const station = stationOverride || city.station;
+  return cached('fc:' + city.id + ':' + station, 15 * 60e3, async () => {
+    const out = { city: city.name, station, tz: null, days: {}, obs: null, sources: [], errors: [] };
+    const day = (d) => (out.days[d] ||= { high: {}, low: {}, pop: {} });
+
+    // 1) NWS official forecast
+    try {
+      const pt = await cached('pt:' + city.id, 24 * 3600e3, () => getJSON(`${NWS}/points/${city.lat.toFixed(4)},${city.lon.toFixed(4)}`));
+      out.tz = pt.properties?.timeZone || out.tz;
+      const fc = await getJSON(pt.properties.forecast);
+      const periods = fc.properties?.periods || [];
+      for (const p of periods) {
+        const d = String(p.startTime).slice(0, 10);
+        const tF = p.temperatureUnit === 'C' ? cToF(p.temperature) : p.temperature;
+        if (p.isDaytime) {
+          day(d).high.NWS = tF;
+          if (p.probabilityOfPrecipitation?.value != null) day(d).pop.NWS = p.probabilityOfPrecipitation.value;
+        } else {
+          // Overnight low starting on D evening is the low for D+1 morning.
+          const next = new Date(d + 'T12:00:00Z');
+          next.setUTCDate(next.getUTCDate() + 1);
+          day(next.toISOString().slice(0, 10)).low.NWS = tF;
+        }
+      }
+      out.sources.push('NWS forecast');
+    } catch (e) { out.errors.push('NWS forecast: ' + e.message); }
+
+    // 2) Global models via Open-Meteo
+    try {
+      const u = new URL('https://api.open-meteo.com/v1/forecast');
+      u.search = new URLSearchParams({
+        latitude: city.lat, longitude: city.lon,
+        daily: 'temperature_2m_max,temperature_2m_min,precipitation_probability_max',
+        temperature_unit: 'fahrenheit', timezone: 'auto', forecast_days: '4', models: MODELS.join(','),
+      });
+      const j = await getJSON(u.toString());
+      if (j.timezone && !out.tz) out.tz = j.timezone;
+      const D = j.daily || {};
+      (D.time || []).forEach((d, i) => {
+        for (const m of MODELS) {
+          const hi = D[`temperature_2m_max_${m}`]?.[i];
+          const lo = D[`temperature_2m_min_${m}`]?.[i];
+          const pp = D[`precipitation_probability_max_${m}`]?.[i];
+          if (hi != null) day(d).high[MODEL_NAMES[m]] = hi;
+          if (lo != null) day(d).low[MODEL_NAMES[m]] = lo;
+          if (pp != null) day(d).pop[MODEL_NAMES[m]] = pp;
+        }
+      });
+      out.sources.push('GFS/ECMWF/ICON/GEM models');
+    } catch (e) { out.errors.push('Open-Meteo: ' + e.message); }
+
+    out.tz ||= 'America/New_York';
+
+    // 3) What the settlement station has already recorded today
+    try {
+      const today = localParts(out.tz).date;
+      const start = new Date(Date.now() - 26 * 3600e3).toISOString();
+      const j = await getJSON(`${NWS}/stations/${station}/observations?start=${encodeURIComponent(start)}`);
+      let max = -Infinity, min = Infinity, n = 0, latest = null;
+      for (const f of j.features || []) {
+        const p = f.properties || {};
+        if (p.temperature?.value == null) continue;
+        if (localParts(out.tz, new Date(p.timestamp)).date !== today) continue;
+        const tF = cToF(p.temperature.value);
+        max = Math.max(max, tF); min = Math.min(min, tF); n++;
+        if (!latest || p.timestamp > latest.time) latest = { time: p.timestamp, temp: tF };
+      }
+      if (n) out.obs = { date: today, max, min, count: n, latest };
+      out.sources.push(`${station} observations`);
+    } catch (e) { out.errors.push('Observations: ' + e.message); }
+
+    return out;
+  });
+}
+
+module.exports = { CITIES, findCity, alerts, cityForecast, localParts };
+
+return module.exports; })();
+__m.model = (() => { const module = { exports: {} };
+// Turns forecasts into probabilities for each market outcome.
+const { localParts } = require('./weather');
+
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11 };
+
+function erf(x) {
+  const s = Math.sign(x); x = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * x);
+  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return s * y;
+}
+const Phi = (z) => (z === Infinity ? 1 : z === -Infinity ? 0 : 0.5 * (1 + erf(z / Math.SQRT2)));
+
+// "Highest temperature in NYC on December 9?" -> { kind, cityText, date }
+function parseEventTitle(title, refDate = new Date()) {
+  const t = String(title || '').replace(/-/g, ' ');
+  let kind = null;
+  if (/highest|high temp|max(imum)? temp/i.test(t)) kind = 'high';
+  else if (/lowest|low temp|min(imum)? temp/i.test(t)) kind = 'low';
+  else if (/\brain\b|precipitation/i.test(t)) kind = 'rain';
+  else if (/\bsnow/i.test(t)) kind = 'snow';
+  else if (/temperature/i.test(t)) kind = 'high';
+  const cm = t.match(/\bin ([A-Za-z][A-Za-z .']+?)(?:\s+on\b|\s+for\b|\s+be\b|\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\?|,|$)/i);
+  const dm = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?/i);
+  let date = null;
+  if (dm) {
+    const m = MONTHS[dm[1].toLowerCase()];
+    let y = dm[3] ? Number(dm[3]) : refDate.getFullYear();
+    let d = new Date(Date.UTC(y, m, Number(dm[2])));
+    if (!dm[3] && d.getTime() < refDate.getTime() - 180 * 864e5) d = new Date(Date.UTC(y + 1, m, Number(dm[2])));
+    date = d.toISOString().slice(0, 10);
+  }
+  return { kind, cityText: cm ? cm[1].trim() : t, date };
+}
+
+// "60-61°F", "59°F or below", "70° or higher", "≥ 80", "62°F" -> { lo, hi, unit }
+function parseBucket(text) {
+  if (!text) return null;
+  const t = String(text).replace(/º/g, '°').replace(/[–—]/g, '-');
+  const unit = /°\s*C\b|celsius/i.test(t) ? 'C' : 'F';
+  const N = '(-?\\d+(?:\\.\\d+)?)';
+  const U = '\\s*°?\\s*[FC]?\\s*';
+  let m;
+  if ((m = t.match(new RegExp(N + U + '(?:or|and)\\s*(?:below|lower|less|under|colder)', 'i')))) return { lo: -Infinity, hi: +m[1], unit };
+  if ((m = t.match(new RegExp(N + U + '(?:or|and)\\s*(?:above|higher|more|over|warmer)', 'i')))) return { lo: +m[1], hi: Infinity, unit };
+  if ((m = t.match(new RegExp('(?:≤|<=)\\s*' + N)))) return { lo: -Infinity, hi: +m[1], unit };
+  if ((m = t.match(new RegExp('(?:≥|>=)\\s*' + N)))) return { lo: +m[1], hi: Infinity, unit };
+  if ((m = t.match(new RegExp('(?:below|under|less than|<)\\s*' + N + '\\s*°', 'i')))) return { lo: -Infinity, hi: +m[1] - 1, unit };
+  if ((m = t.match(new RegExp('(?:above|over|more than|>)\\s*' + N + '\\s*°', 'i')))) return { lo: +m[1] + 1, hi: Infinity, unit };
+  if ((m = t.match(new RegExp('(?:between\\s*)?' + N + U + '(?:-|to|through|and)\\s*' + N + '\\s*°', 'i')))) return { lo: Math.min(+m[1], +m[2]), hi: Math.max(+m[1], +m[2]), unit };
+  if ((m = t.match(new RegExp(N + '\\s*-\\s*' + N + '\\s*[FC]\\b')))) return { lo: Math.min(+m[1], +m[2]), hi: Math.max(+m[1], +m[2]), unit };
+  if ((m = t.match(new RegExp(N + '\\s*°\\s*[FC]?')))) return { lo: +m[1], hi: +m[1], unit };
+  return null;
+}
+
+const daysBetween = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5);
+const BASE_SIGMA = [1.3, 2.0, 2.7, 3.4, 4.2]; // °F typical error by lead day for daily extremes
+
+// Combine the forecasts for one city/day into a normal distribution.
+function estimate(fc, kind, date) {
+  const now = localParts(fc.tz);
+  const lead = daysBetween(now.date, date);
+  if (lead < 0) return { ok: false, reason: 'Date has passed' };
+  const src = fc.days[date]?.[kind] || {};
+  const entries = Object.entries(src).filter(([, v]) => Number.isFinite(v));
+  const obs = fc.obs && fc.obs.date === date ? fc.obs : null;
+  if (!entries.length && !obs) return { ok: false, reason: 'No forecast for that day' };
+
+  let wSum = 0, mu = 0;
+  for (const [k, v] of entries) { const w = k === 'NWS' ? 2 : 1; mu += w * v; wSum += w; }
+  mu = wSum ? mu / wSum : kind === 'high' ? obs.max : obs.min;
+  const vals = entries.map(([, v]) => v);
+  const mean = vals.reduce((a, b) => a + b, 0) / (vals.length || 1);
+  const spread = vals.length > 1 ? Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / (vals.length - 1)) : 2;
+  let sigma = Math.sqrt(BASE_SIGMA[Math.min(lead, 4)] ** 2 + 0.6 * spread ** 2);
+
+  let lower = -Infinity, upper = Infinity;
+  if (obs && lead === 0) {
+    if (kind === 'high') {
+      lower = Math.round(obs.max) - 0.5;
+      if (now.hour >= 17) { mu = Math.max(mu, obs.max); sigma = 0.6; }
+      else if (now.hour >= 14) sigma *= 0.7;
+    } else if (kind === 'low') {
+      upper = Math.round(obs.min) + 0.5;
+      if (now.hour >= 10) { mu = Math.min(mu, obs.min); sigma = Math.min(sigma, 1.2); }
+    }
+  }
+  sigma = Math.max(sigma, 0.5);
+  return { ok: true, mu, sigma, lower, upper, lead, spread, sources: Object.fromEntries(entries), obs };
+}
+
+// Probability the reported whole-degree value lands in [lo, hi].
+function bucketProb(est, bucket) {
+  let { mu, sigma, lower, upper } = est;
+  if (bucket.unit === 'C') {
+    const toC = (f) => ((f - 32) * 5) / 9;
+    mu = toC(mu); sigma = (sigma * 5) / 9; lower = toC(lower); upper = toC(upper);
+  }
+  const a = Math.max(bucket.lo - 0.5, lower);
+  const b = Math.min(bucket.hi + 0.5, upper);
+  if (!(b > a)) return 0.001;
+  const z = (x) => (x - mu) / sigma;
+  const norm = Phi(z(upper)) - Phi(z(lower));
+  const p = (Phi(z(b)) - Phi(z(a))) / (norm || 1);
+  return Math.min(0.995, Math.max(0.005, p));
+}
+
+function rainProb(fc, date) {
+  const src = fc.days[date]?.pop || {};
+  const e = Object.entries(src).filter(([, v]) => Number.isFinite(v));
+  if (!e.length) return null;
+  let w = 0, s = 0;
+  for (const [k, v] of e) { const wt = k === 'NWS' ? 2 : 1; s += wt * v; w += wt; }
+  return Math.min(0.97, Math.max(0.03, s / w / 100));
+}
+
+module.exports = { parseEventTitle, parseBucket, estimate, bucketProb, rainProb, daysBetween, Phi };
+
+return module.exports; })();
+__m.mock = (() => { const module = { exports: {} };
+// DEMO MODE ONLY: replaces network calls with realistic fake data so you can try the app
+// without an API key or internet. Nothing here talks to Polymarket.
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const CITY = {
+  nyc: { title: 'NYC', tz: 'America/New_York', hi: 41, lo: 31, st: 'KLGA' },
+  chi: { title: 'Chicago', tz: 'America/Chicago', hi: 29, lo: 18, st: 'KORD' },
+  dal: { title: 'Dallas', tz: 'America/Chicago', hi: 58, lo: 40, st: 'KDAL' },
+  mia: { title: 'Miami', tz: 'America/New_York', hi: 79, lo: 68, st: 'KMIA' },
+  den: { title: 'Denver', tz: 'America/Denver', hi: 47, lo: 24, st: 'KDEN' },
+};
+const COORD = { '40.7769,-73.8740': 'nyc', '41.9786,-87.9048': 'chi', '32.8471,-96.8518': 'dal', '25.7959,-80.2870': 'mia', '39.8561,-104.6737': 'den' };
+
+function hash(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function rnd(seed) { let x = hash(String(seed)) || 1; return () => ((x = Math.imul(x ^ (x >>> 15), 2246822507) ^ Math.imul(x ^ (x >>> 13), 3266489909)), (x >>> 0) / 4294967296); }
+function localDate(tz, offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * 864e5);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+}
+const Phi = (z) => 0.5 * (1 + Math.tanh(0.7978845608 * (z + 0.044715 * z ** 3)));
+
+const drift = {}; // per-market price drift so the P/L chart moves
+function events() {
+  const out = [];
+  for (const [id, c] of Object.entries(CITY)) {
+    for (const off of [0, 1, 2]) {
+      for (const kind of ['high', 'low']) {
+        if (kind === 'low' && off === 0) continue;
+        const date = localDate(c.tz, off);
+        const [y, m, d] = date.split('-').map(Number);
+        const base = (kind === 'high' ? c.hi : c.lo) + off * 1.5;
+        const r = rnd(id + date + kind);
+        const crowd = base + (r() - 0.5) * 4; // the market's belief is a bit off from the forecast
+        const sd = 2 + off * 0.8;
+        const slugBase = `${kind === 'high' ? 'highest' : 'lowest'}-temperature-in-${c.title.toLowerCase()}-on-${MONTHS[m - 1].toLowerCase()}-${d}-${y}`;
+        const start = Math.round(base) - 5 - ((Math.round(base) - 5) % 2 === 0 ? 0 : 1);
+        const markets = [];
+        const buckets = [[-Infinity, start - 1]];
+        for (let lo = start; lo < start + 10; lo += 2) buckets.push([lo, lo + 1]);
+        buckets.push([start + 10, Infinity]);
+        for (const [lo, hi] of buckets) {
+          const label = lo === -Infinity ? `${hi}°F or below` : hi === Infinity ? `${lo}°F or higher` : `${lo}-${hi}°F`;
+          const slug = `${slugBase}-${lo === -Infinity ? 'lte' + hi : hi === Infinity ? 'gte' + lo : lo + '-' + hi}`;
+          const p = Phi(((hi === Infinity ? 999 : hi + 0.5) - crowd) / sd) - Phi(((lo === -Infinity ? -999 : lo - 0.5) - crowd) / sd);
+          const price = Math.min(0.97, Math.max(0.02, +p.toFixed(2)));
+          drift[slug] ??= { p: price };
+          markets.push({ id: hash(slug), slug, question: `Will the ${kind === 'high' ? 'highest' : 'lowest'} temperature in ${c.title} on ${MONTHS[m - 1]} ${d} be ${label}?`, subtitle: label, status: 'MARKET_STATUS_OPEN', active: true, closed: false, orderPriceMinTickSize: 0.01, minimumTradeQty: 1, marketSides: [{ long: true, description: label, price: String(price) }, { long: false, description: 'No', price: String(+(1 - price).toFixed(2)) }] });
+        }
+        out.push({ id: hash(slugBase), slug: slugBase, title: `${kind === 'high' ? 'Highest' : 'Lowest'} temperature in ${c.title} on ${MONTHS[m - 1]} ${d}?`, description: `Resolves to the ${kind === 'high' ? 'highest' : 'lowest'} temperature recorded at the airport station (${c.st}).`, category: 'Weather', active: true, closed: false, endDate: date + 'T23:59:00Z', markets });
+      }
+    }
+  }
+  return out;
+}
+
+function bbo(slug) {
+  const s = drift[slug];
+  if (!s) return null;
+  s.p = Math.min(0.97, Math.max(0.02, s.p + (Math.random() - 0.5) * 0.02));
+  const bid = Math.max(0.01, +(s.p - 0.01).toFixed(2)), ask = Math.min(0.99, +(s.p + 0.01).toFixed(2));
+  return { marketData: { marketSlug: slug, bestBid: { value: String(bid) }, bestAsk: { value: String(ask) }, lastTradePx: { value: String(s.p.toFixed(2)) }, bidShares: '1200', askShares: '900', state: 'OPEN' } };
+}
+
+function forecastFor(id) {
+  const c = CITY[id];
+  const periods = [];
+  for (let off = 0; off < 4; off++) {
+    const date = localDate(c.tz, off);
+    periods.push({ startTime: `${date}T06:00:00-06:00`, isDaytime: true, temperature: Math.round(c.hi + off * 1.5), temperatureUnit: 'F', probabilityOfPrecipitation: { value: 20 } });
+    periods.push({ startTime: `${date}T18:00:00-06:00`, isDaytime: false, temperature: Math.round(c.lo + (off + 1) * 1.5), temperatureUnit: 'F', probabilityOfPrecipitation: { value: 10 } });
+  }
+  return { properties: { periods } };
+}
+
+function openMeteo(id) {
+  const c = CITY[id];
+  const time = [0, 1, 2, 3].map((o) => localDate(c.tz, o));
+  const daily = { time };
+  const r = rnd(id + time[0]);
+  for (const m of ['gfs_seamless', 'ecmwf_ifs025', 'icon_seamless', 'gem_seamless']) {
+    daily[`temperature_2m_max_${m}`] = time.map((_, o) => +(c.hi + o * 1.5 + (r() - 0.5) * (1.5 + o)).toFixed(1));
+    daily[`temperature_2m_min_${m}`] = time.map((_, o) => +(c.lo + o * 1.5 + (r() - 0.5) * (1.5 + o)).toFixed(1));
+    daily[`precipitation_probability_max_${m}`] = time.map(() => Math.round(r() * 40));
+  }
+  return { timezone: c.tz, daily };
+}
+
+const ALERTS = {
+  features: [
+    { properties: { id: 'a1', event: 'Winter Storm Warning', areaDesc: 'Cook, IL; DuPage, IL; Lake, IL', severity: 'Severe', certainty: 'Likely', urgency: 'Expected', onset: new Date(Date.now() + 9 * 3.6e6).toISOString(), ends: new Date(Date.now() + 40 * 3.6e6).toISOString(), headline: 'Winter Storm Warning: 6–10 inches of snow expected', geocode: { UGC: ['ILZ014'] } } },
+    { properties: { id: 'a2', event: 'Wind Chill Advisory', areaDesc: 'Hennepin, MN; Ramsey, MN', severity: 'Moderate', certainty: 'Likely', urgency: 'Expected', onset: new Date(Date.now() + 14 * 3.6e6).toISOString(), ends: new Date(Date.now() + 30 * 3.6e6).toISOString(), headline: 'Wind chills as low as -25°F', geocode: { UGC: ['MNZ060'] } } },
+    { properties: { id: 'a3', event: 'Dense Fog Advisory', areaDesc: 'Harris, TX; Galveston, TX', severity: 'Moderate', certainty: 'Observed', urgency: 'Immediate', onset: new Date(Date.now() - 3.6e6).toISOString(), ends: new Date(Date.now() + 3 * 3.6e6).toISOString(), headline: 'Visibility one quarter mile or less', geocode: { UGC: ['TXZ213'] } } },
+    { properties: { id: 'a4', event: 'High Wind Watch', areaDesc: 'Boulder, CO; Jefferson, CO', severity: 'Severe', certainty: 'Possible', urgency: 'Future', onset: new Date(Date.now() + 30 * 3.6e6).toISOString(), ends: new Date(Date.now() + 48 * 3.6e6).toISOString(), headline: 'Gusts to 75 mph possible', geocode: { UGC: ['COZ035'] } } },
+  ],
+};
+
+let orderSeq = 1; const orders = {};
+function json(obj, status = 200) { return new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json' } }); }
+
+const realFetch = window.fetch.bind(window);
+function install() {
+  const all = events();
+  window.fetch = async (input, opts = {}) => {
+    const u = new URL(typeof input === 'string' ? input : input.url);
+    if (u.host === 'cdn.jsdelivr.net') return realFetch(input, opts);
+    await new Promise((r) => setTimeout(r, 20));
+    if (u.host === 'gateway.polymarket.us') {
+      if (u.pathname === '/v1/search') { const q = (u.searchParams.get('query') || '').toLowerCase(); return json({ events: all.filter((e) => q.split(' ').every((w) => e.title.toLowerCase().includes(w))) }); }
+      if (u.pathname === '/v1/events') return json({ events: [] });
+      const m = u.pathname.match(/^\/v1\/markets\/(.+)\/bbo$/);
+      if (m) { const b = bbo(decodeURIComponent(m[1])); return b ? json(b) : json({ message: 'not found' }, 404); }
+    }
+    if (u.host === 'api.polymarket.us') {
+      if (!opts.headers?.['X-PM-Signature']) return json({ message: 'unauthorized' }, 401);
+      if (u.pathname === '/v1/account/balances') return json({ balances: [{ currentBalance: { value: '50.00' }, buyingPower: { value: '50.00' }, currency: 'USD' }] });
+      if (u.pathname === '/v1/portfolio/positions') return json({ positions: {}, eof: true });
+      if (u.pathname === '/v1/order/preview') return json({ order: {} });
+      if (u.pathname === '/v1/orders') { const b = JSON.parse(opts.body); const id = 'demo-' + orderSeq++; orders[id] = b; return json({ id, executions: [] }); }
+      const o = u.pathname.match(/^\/v1\/order\/(.+)$/);
+      if (o) { const b = orders[o[1]]; return json({ order: { cumQuantity: b?.quantity ?? 0, avgPx: b?.price } }); }
+    }
+    if (u.host === 'api.weather.gov') {
+      if (u.pathname.startsWith('/alerts')) return json(ALERTS);
+      const pt = u.pathname.match(/^\/points\/(.+)$/);
+      if (pt) { const id = COORD[pt[1]]; if (!id) return json({}, 404); return json({ properties: { forecast: `https://api.weather.gov/gridpoints/MOCK/1,1/forecast?c=${id}`, timeZone: CITY[id].tz } }); }
+      if (u.pathname.includes('/forecast')) return json(forecastFor(u.searchParams.get('c')));
+      const st = u.pathname.match(/^\/stations\/(K[A-Z]{3})\/observations$/);
+      if (st) {
+        const id = Object.keys(CITY).find((k) => CITY[k].st === st[1]);
+        if (!id) return json({ features: [] });
+        const c = CITY[id];
+        const feats = [];
+        for (let h = 6; h >= 1; h--) feats.push({ properties: { timestamp: new Date(Date.now() - h * 3.6e6).toISOString(), temperature: { value: (((c.lo + (c.hi - c.lo) * (1 - h / 8)) - 32) * 5) / 9 } } });
+        return json({ features: feats });
+      }
+    }
+    if (u.host === 'api.open-meteo.com') {
+      const key = `${Number(u.searchParams.get('latitude')).toFixed(4)},${Number(u.searchParams.get('longitude')).toFixed(4)}`;
+      const id = COORD[key];
+      return id ? json(openMeteo(id)) : json({ error: true }, 400);
+    }
+    return json({ message: 'demo: unknown endpoint ' + u.host + u.pathname }, 404);
+  };
+}
+
+module.exports = { install };
+
+return module.exports; })();
+if (__m.store.DEMO) __m.mock.install();
+__m.engine = (() => { const module = { exports: {} };
+// Scout → score → (maybe) trade. Hard spending caps are enforced here, before any order is sent.
+const store = require('./store');
+const pm = require('./polymarket');
+const wx = require('./weather');
+const model = require('./model');
+
+const DEFAULT_SETTINGS = {
+  mode: 'paper',            // 'paper' (simulated fills) or 'live' (real orders on Polymarket US)
+  maxPerTrade: 3,           // USD per trade
+  totalLimit: 20,           // USD total budget per cycle
+  benchmarks: [5, 10],      // pause when total P/L reaches these (negative numbers = loss limits)
+  priceMin: 0.3,            // "medium risk" price band for the side you buy
+  priceMax: 0.8,
+  minProb: 0.55,            // model must give at least this chance of winning
+  minEdge: 0.06,            // model probability minus price
+  maxHoursToResolve: 72,
+  scanMinutes: 10,
+  maxTradesPerScan: 1,
+  allowNo: true,
+  dataProxy: '',           // optional prefix for public market data, e.g. https://proxy.example/?url={url}
+};
+const newBook = () => ({ spent: 0, cycle: 1, trades: [], positions: {}, pnlHistory: [], reached: [] });
+const DEFAULT_STATE = { running: false, pausedReason: 'Not started yet', books: { paper: newBook(), live: newBook() }, log: [] };
+
+let settings = store.load('settings.json', DEFAULT_SETTINGS);
+let state = store.load('state.json', DEFAULT_STATE);
+let keys = store.load('keys.json', { keyId: '', secret: '' });
+let rememberKey = !!keys.keyId;
+let conn = { checking: false, at: null, items: [] };
+pm.setProxy(settings.dataProxy);
+let scan = { at: null, next: Date.now() + 3000, running: false, durationMs: 0, errors: [], events: [], scouted: [], marketsFound: 0, bbo: {} };
+let account = { balance: null, positions: [], error: null };
+let pnlNow = { total: 0, realized: 0, unrealized: 0 };
+
+const keysReady = (keys.keyId && keys.secret ? pm.setKeys(keys.keyId, keys.secret) : Promise.resolve()).catch((e) => log('error', 'Saved API key could not be loaded: ' + e.message));
+
+const book = () => state.books[settings.mode];
+const saveState = () => {
+  for (const b of Object.values(state.books)) if (b.trades.length > 500) b.trades.length = 500;
+  store.save('state.json', state);
+};
+const money = (n) => (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(2);
+
+function log(level, msg) {
+  state.log.unshift({ t: Date.now(), level, msg });
+  state.log.length = Math.min(state.log.length, 300);
+  saveState();
+}
+
+function pause(reason) {
+  if (state.running) log('warn', 'Paused: ' + reason);
+  state.running = false;
+  state.pausedReason = reason;
+  saveState();
+}
+
+async function pool(items, n, fn) {
+  const out = []; let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; try { out[k] = await fn(items[k]); } catch (e) { out[k] = { error: e }; } }
+  }));
+  return out;
+}
+
+const CERTAINTY = { Observed: 0.99, Likely: 0.8, Possible: 0.5, Unlikely: 0.15 };
+const SEVERITY = { Extreme: 4, Severe: 3, Moderate: 2, Minor: 1 };
+const URGENCY = { Immediate: 1, Expected: 0.8, Future: 0.5, Past: 0.1 };
+
+function marketLabel(m) {
+  const long = (m.marketSides || []).find((s) => s.long === true) || (m.marketSides || [])[0];
+  return m.subtitle || long?.description || m.title || m.question || m.slug;
+}
+function longPrice(m) {
+  const long = (m.marketSides || []).find((s) => s.long === true);
+  return pm.num(long?.price ?? long?.quote ?? m.bestAskQuote);
+}
+const isOpen = (m) => !m.closed && !/CLOSED|RESOLV|HALT|SETTLED|EXPIRED/i.test(String(m.status || '')) && m.active !== false;
+
+// ---------------- scan ----------------
+async function runScan() {
+  if (scan.running) return;
+  scan.running = true;
+  const t0 = Date.now();
+  const errors = [];
+  try {
+    // 1) Find weather markets on Polymarket US
+    const evMap = new Map();
+    const add = (evs) => { for (const e of evs || []) if (e?.slug && !evMap.has(e.slug)) evMap.set(e.slug, e); };
+    await Promise.all(['highest temperature', 'lowest temperature', 'temperature', 'weather', 'rain', 'snow'].map((q) =>
+      pm.search(q, 50).then(add).catch((e) => errors.push('Polymarket search: ' + e.message))));
+    await pm.events({ categories: ['weather', 'climate', 'Weather', 'Climate'], active: true, closed: false, limit: 100 }).then(add).catch(() => {});
+
+    // Fill in markets for events that came back without them
+    const thin = [...evMap.values()].filter((e) => !Array.isArray(e.markets) || !e.markets.length).map((e) => e.slug);
+    for (let i = 0; i < thin.length; i += 20) {
+      await pm.events({ slug: thin.slice(i, i + 20) }).then((evs) => evs.forEach((e) => e?.slug && evMap.set(e.slug, e))).catch(() => {});
+    }
+
+    // 2) Parse each event into city/date/kind and attach forecasts
+    const groups = [];
+    for (const ev of evMap.values()) {
+      if (ev.closed || ev.archived || ev.ended) continue;
+      const info = model.parseEventTitle(ev.title || ev.slug);
+      if (!info.kind) continue;
+      const city = wx.findCity(info.cityText) || wx.findCity(ev.title);
+      if (!city) continue;
+      const stMatch = String(ev.description || ev.resolutionSource || '').match(/\(?\b(K[A-Z]{3})\b\)?/);
+      const date = info.date || String(ev.eventDate || ev.endDate || '').slice(0, 10);
+      if (!date) continue;
+      groups.push({ ev, info, city, date, station: stMatch ? stMatch[1] : city.station });
+    }
+
+    const fcByKey = {};
+    await pool([...new Set(groups.map((g) => g.city.id + '|' + g.station))], 4, async (key) => {
+      const [id, station] = key.split('|');
+      const city = wx.CITIES.find((c) => c.id === id);
+      const fc = await wx.cityForecast(city, station);
+      fcByKey[key] = fc;
+      fc.errors.forEach((e) => errors.push(`${city.name}: ${e}`));
+    });
+
+    // 3) Price every open market in range
+    const now = Date.now();
+    const markets = [];
+    for (const g of groups) {
+      const fc = fcByKey[g.city.id + '|' + g.station];
+      if (!fc) continue;
+      const endOfDay = Date.parse(g.date + 'T23:59:00Z') + tzOffsetMs(fc.tz, g.date);
+      const hours = (endOfDay - now) / 3.6e6;
+      if (hours < -1 || hours > 24 * 5) continue;
+      let est = null, pRain = null;
+      if (g.info.kind === 'high' || g.info.kind === 'low') est = model.estimate(fc, g.info.kind, g.date);
+      if (g.info.kind === 'rain') pRain = model.rainProb(fc, g.date);
+      g.fc = fc; g.est = est; g.hours = hours;
+      for (const m of g.ev.markets || []) {
+        if (!m?.slug || !isOpen(m)) continue;
+        let prob = null, bucket = null;
+        if (est?.ok) {
+          for (const txt of [m.subtitle, marketLabel(m), m.title, m.question]) { bucket = model.parseBucket(txt); if (bucket) break; }
+          if (bucket) prob = model.bucketProb(est, bucket);
+        } else if (pRain != null && /\brain\b|precip/i.test(m.question || m.title || g.ev.title)) prob = pRain;
+        if (prob == null) continue;
+        markets.push({ g, m, prob, bucket, label: marketLabel(m), refPrice: longPrice(m) });
+      }
+    }
+
+    // Order books (best bid/ask), plus anything we hold
+    const held = Object.keys(book().positions).filter((s) => book().positions[s].status === 'open');
+    const slugs = [...new Set([...markets.map((x) => x.m.slug).slice(0, 160), ...held])];
+    const bbo = {};
+    await pool(slugs, 8, async (s) => { try { bbo[s] = await pm.bbo(s); } catch (e) { bbo[s] = { error: e.message, status: e.status }; } });
+    scan.bbo = bbo;
+
+    // 4) Score both sides of each market
+    const S = settings;
+    const heldEvents = new Set(Object.values(book().positions).filter((p) => p.status === 'open').map((p) => p.eventSlug));
+    const scouted = [];
+    for (const x of markets) {
+      const b = bbo[x.m.slug] || {};
+      const ask = Number.isFinite(b.ask) && b.ask > 0 ? b.ask : NaN;
+      const bid = Number.isFinite(b.bid) && b.bid > 0 ? b.bid : NaN;
+      const sides = [{ side: 'YES', price: ask, prob: x.prob }];
+      if (S.allowNo) sides.push({ side: 'NO', price: Number.isFinite(bid) ? +(1 - bid).toFixed(4) : NaN, prob: 1 - x.prob });
+      for (const s of sides) {
+        const c = {
+          id: x.m.slug + ':' + s.side, slug: x.m.slug, eventSlug: x.g.ev.slug, event: x.g.ev.title, outcome: x.label,
+          city: x.g.city.name, kind: x.g.info.kind, date: x.g.date, side: s.side,
+          price: s.price, prob: s.prob, edge: Number.isFinite(s.price) ? s.prob - s.price : NaN,
+          hours: x.g.hours, bid, ask, tick: pm.num(x.m.orderPriceMinTickSize) || 0.01, minQty: pm.num(x.m.minimumTradeQty) || 1,
+          liquidity: s.side === 'YES' ? b.askShares : b.bidShares,
+          mu: x.g.est?.mu, sigma: x.g.est?.sigma,
+        };
+        c.risk = !Number.isFinite(c.price) ? '—' : c.price < S.priceMin ? 'High' : c.price > S.priceMax ? 'Low' : 'Medium';
+        c.reason =
+          !Number.isFinite(c.price) ? 'No one is selling this side right now' :
+          c.risk !== 'Medium' ? `${c.risk} risk (price outside ${S.priceMin.toFixed(2)}–${S.priceMax.toFixed(2)})` :
+          c.prob < S.minProb ? `Win chance under ${(S.minProb * 100).toFixed(0)}%` :
+          c.edge < S.minEdge ? `Edge under ${(S.minEdge * 100).toFixed(0)} pts` :
+          c.hours > S.maxHoursToResolve ? `Resolves in more than ${S.maxHoursToResolve}h` :
+          c.liquidity === 0 ? 'No liquidity' :
+          book().positions[c.slug]?.status === 'open' ? 'Already holding this market' :
+          heldEvents.has(c.eventSlug) ? 'Already holding a position in this event' : '';
+        c.eligible = !c.reason;
+        if (s.side === 'NO' && !(c.prob > 0.5 || c.eligible)) continue; // keep the list readable
+        scouted.push(c);
+      }
+    }
+    scouted.sort((a, b) => (b.eligible - a.eligible) || (a.eligible ? b.prob - a.prob || b.edge - a.edge : (b.edge || -9) - (a.edge || -9)));
+    scan.scouted = scouted.slice(0, 120);
+    scan.marketsFound = markets.length;
+
+    // 5) Weather events: NWS alerts + forecast-vs-market rows
+    scan.events = await buildEvents(groups, markets, bbo, errors);
+
+    // 6) Mark positions, settle, P/L, benchmarks
+    await refreshPositions(bbo, errors);
+    checkBenchmarks();
+
+    // 7) Trade
+    if (state.running) await tradeCycle(scan.scouted.filter((c) => c.eligible));
+    else if (scan.scouted.some((c) => c.eligible)) { /* scouting only while paused */ }
+  } catch (e) {
+    errors.push('Scan failed: ' + e.message);
+  } finally {
+    scan.errors = [...new Set(errors)].slice(0, 12);
+    scan.at = Date.now();
+    scan.durationMs = Date.now() - t0;
+    scan.next = Date.now() + settings.scanMinutes * 60e3;
+    scan.running = false;
+    saveState();
+  }
+}
+
+function tzOffsetMs(tz, date) {
+  // Offset so that "date 23:59 local" becomes a UTC timestamp.
+  try {
+    const d = new Date(date + 'T12:00:00Z');
+    const local = new Date(d.toLocaleString('en-US', { timeZone: tz }));
+    const utc = new Date(d.toLocaleString('en-US', { timeZone: 'UTC' }));
+    return utc - local;
+  } catch { return 5 * 3.6e6; }
+}
+
+async function buildEvents(groups, markets, bbo, errors) {
+  const rows = [];
+  const now = Date.now();
+  // Forecast rows (one per event that has a Polymarket market)
+  for (const g of groups) {
+    if (!g.est?.ok && g.info.kind !== 'rain') continue;
+    const ms = markets.filter((x) => x.g === g);
+    if (!ms.length) continue;
+    const ourTop = ms.reduce((a, b) => (b.prob > a.prob ? b : a));
+    const priced = ms.map((x) => ({ x, p: Number.isFinite(bbo[x.m.slug]?.ask) ? (bbo[x.m.slug].ask + (bbo[x.m.slug].bid || bbo[x.m.slug].ask)) / 2 : x.refPrice }));
+    const mktTop = priced.filter((y) => Number.isFinite(y.p)).reduce((a, b) => (!a || b.p > a.p ? b : a), null);
+    const kindWord = g.info.kind === 'high' ? 'High temp' : g.info.kind === 'low' ? 'Low temp' : g.info.kind === 'rain' ? 'Rain' : 'Snow';
+    rows.push({
+      type: 'forecast', title: `${kindWord} · ${g.city.name} · ${new Date(g.date + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}`, where: `${g.city.name}, ${g.city.st} (${g.station})`,
+      detail: g.est?.ok ? `Forecast ${g.est.mu.toFixed(1)}°F ± ${g.est.sigma.toFixed(1)}° · models: ${Object.entries(g.est.sources).map(([k, v]) => `${k} ${Math.round(v)}°`).join(', ')}${g.est.obs ? ` · so far today: ${Math.round(g.info.kind === 'low' ? g.est.obs.min : g.est.obs.max)}°` : ''}` : 'Precipitation chance from NWS + models',
+      certainty: ourTop.prob, certaintyLabel: `${ourTop.label}`,
+      startsIn: 0, changeAt: now + g.hours * 3.6e6, changeLabel: 'Day closes',
+      odds: mktTop ? { label: mktTop.x.label, price: mktTop.p } : null, eventSlug: g.ev.slug, date: g.date,
+      score: ourTop.prob * (1 / (1 + Math.max(g.hours, 0) / 24)) * 2.5,
+    });
+  }
+  // NWS alerts
+  try {
+    const al = await wx.alerts();
+    const seen = new Set();
+    for (const a of al) {
+      if (!SEVERITY[a.severity] || SEVERITY[a.severity] < 2) continue;
+      const key = a.event + '|' + a.area.slice(0, 50);
+      if (seen.has(key)) continue; seen.add(key);
+      const onset = Date.parse(a.onset), ends = Date.parse(a.ends);
+      const startsIn = Number.isFinite(onset) ? onset - now : 0;
+      if (Number.isFinite(ends) && ends < now) continue;
+      const cert = CERTAINTY[a.certainty] ?? 0.4;
+      const hours = Math.max(startsIn, 0) / 3.6e6;
+      // Any Polymarket weather market in the same state and of a related type?
+      const family = /snow|winter|blizzard|ice/i.test(a.event) ? /snow/i : /heat/i.test(a.event) ? /highest|temperature/i : /freeze|frost|cold|chill/i.test(a.event) ? /lowest|temperature/i : /flood|rain|storm/i.test(a.event) ? /rain|precip/i : null;
+      const match = family && markets.find((x) => a.states.includes(x.g.city.st) && family.test(x.g.ev.title || ''));
+      const mp = match ? bbo[match.m.slug] : null;
+      rows.push({
+        type: 'alert', title: a.event, where: a.area.length > 90 ? a.area.slice(0, 88) + '…' : a.area, detail: a.headline,
+        severity: a.severity, urgency: a.urgency, certainty: cert, certaintyLabel: a.certainty,
+        startsIn, changeAt: startsIn > 0 ? onset : ends, changeLabel: startsIn > 0 ? 'Starts' : 'Ends',
+        odds: match ? { label: `${match.g.ev.title} — ${match.label}`, price: Number.isFinite(mp?.ask) ? mp.ask : match.refPrice } : null,
+        score: cert * SEVERITY[a.severity] / 2 * (URGENCY[a.urgency] ?? 0.5) * (1 / (1 + hours / 24)),
+      });
+    }
+  } catch (e) { errors.push('NWS alerts: ' + e.message); }
+  rows.sort((a, b) => b.score - a.score);
+  return rows.slice(0, 40);
+}
+
+// ---------------- positions & P/L ----------------
+async function refreshPositions(bbo, errors) {
+  const B = book();
+  const markOf = (slug, side) => {
+    const b = bbo[slug];
+    if (!b || b.error) return null;
+    const mid = Number.isFinite(b.bid) && Number.isFinite(b.ask) ? (b.bid + b.ask) / 2 : Number.isFinite(b.last) ? b.last : Number.isFinite(b.current) ? b.current : null;
+    if (mid == null) return null;
+    return side === 'YES' ? mid : 1 - mid;
+  };
+  const settledLong = (b) => b && !b.error && Number.isFinite(b.settlement) && /EXPIRED|TERMINATED|SETTLED|CLOSED/i.test(b.state || '') ? b.settlement : null;
+
+  if (settings.mode === 'paper') {
+    for (const p of Object.values(B.positions)) {
+      if (p.status !== 'open') continue;
+      const b = bbo[p.slug];
+      let s = settledLong(b);
+      if (s == null && b?.status === 404 && Date.now() - Date.parse(p.date + 'T00:00:00Z') > 2 * 864e5 && p.mark != null) {
+        if (p.mark >= 0.97) s = p.side === 'YES' ? 1 : 0; else if (p.mark <= 0.03) s = p.side === 'YES' ? 0 : 1;
+      }
+      if (s != null) {
+        const payout = p.side === 'YES' ? s : 1 - s;
+        p.status = 'settled'; p.mark = payout; p.value = p.qty * payout; p.pnl = p.value - p.cost; p.closedAt = Date.now();
+        log(p.pnl >= 0 ? 'good' : 'warn', `Settled ${p.side} "${p.outcome}" (${p.event}): ${money(p.pnl)}`);
+        continue;
+      }
+      const mk = markOf(p.slug, p.side);
+      if (mk != null) { p.mark = mk; p.value = p.qty * mk; p.pnl = p.value - p.cost; }
+    }
+  } else if (pm.hasKeys()) {
+    try {
+      const [posR, balR] = await Promise.all([pm.positions(), pm.balances().catch(() => null)]);
+      const bal = (balR?.balances || [])[0];
+      account.balance = bal ? { buyingPower: pm.num(bal.buyingPower), current: pm.num(bal.currentBalance), currency: bal.currency || 'USD' } : null;
+      const list = [];
+      for (const [slug, u] of Object.entries(posR.positions || {})) {
+        const qty = pm.num(u.netPositionDecimal ?? u.netPosition);
+        const side = qty < 0 ? 'NO' : 'YES';
+        const cost = Math.abs(pm.num(u.cost)) || 0;
+        const realized = pm.num(u.realized) || 0;
+        if (!bbo[slug] && !u.expired && qty) { try { bbo[slug] = await pm.bbo(slug); } catch { /* ignore */ } }
+        const mk = markOf(slug, side);
+        const value = mk != null ? Math.abs(qty) * mk : NaN;
+        const pnl = realized + (u.expired || !qty ? 0 : Number.isFinite(value) ? value - cost : 0);
+        list.push({ slug, title: u.marketMetadata?.title || slug, outcome: u.marketMetadata?.outcome || '', side, qty: Math.abs(qty), cost, mark: mk, value, pnl, realized, expired: !!u.expired, bot: !!B.positions[slug] });
+        const bp = B.positions[slug];
+        if (bp) {
+          Object.assign(bp, { qty: Math.abs(qty) || bp.qty, mark: mk, value, pnl, cost: cost || bp.cost });
+          if ((u.expired || !qty) && bp.status === 'open') { bp.status = 'settled'; bp.closedAt = Date.now(); log('info', `Position closed: "${bp.outcome}" ${money(pnl)}`); }
+        }
+      }
+      // Bot positions the account API hasn't listed yet: value them from the order book.
+      for (const bp of Object.values(B.positions)) {
+        if (bp.status !== 'open' || posR.positions?.[bp.slug]) continue;
+        const mk = markOf(bp.slug, bp.side);
+        if (mk != null) Object.assign(bp, { mark: mk, value: bp.qty * mk, pnl: bp.qty * mk - bp.cost });
+      }
+      account.positions = list; account.error = null;
+    } catch (e) { account.error = e.message; errors.push('Account: ' + e.message); }
+  }
+
+  let realized = 0, unrealized = 0;
+  for (const p of Object.values(B.positions)) {
+    if (!Number.isFinite(p.pnl)) continue;
+    if (p.status === 'open') unrealized += p.pnl; else realized += p.pnl;
+  }
+  pnlNow = { total: realized + unrealized, realized, unrealized };
+  const h = B.pnlHistory, last = h[h.length - 1];
+  if (!last || Date.now() - last.t > 4 * 60e3 || Math.abs(last.v - pnlNow.total) >= 0.01) {
+    h.push({ t: Date.now(), v: +pnlNow.total.toFixed(4) });
+    if (h.length > 5000) h.splice(0, h.length - 5000);
+  }
+}
+
+function checkBenchmarks() {
+  const B = book();
+  for (const goal of [...settings.benchmarks].sort((a, b) => Math.abs(a) - Math.abs(b))) {
+    if (B.reached.includes(goal)) continue;
+    const hit = goal > 0 ? pnlNow.total >= goal : pnlNow.total <= goal;
+    if (hit) {
+      B.reached.push(goal);
+      log(goal > 0 ? 'good' : 'warn', `${goal > 0 ? 'Profit goal' : 'Loss limit'} ${money(goal)} reached (P/L ${money(pnlNow.total)})`);
+      pause(`${goal > 0 ? 'Profit goal' : 'Loss limit'} of ${money(goal)} reached`);
+    }
+  }
+}
+
+// ---------------- trading ----------------
+const remaining = () => +(settings.totalLimit - book().spent).toFixed(4);
+
+function checkBudget() {
+  if (remaining() < 0.5) { pause('Total spending limit reached'); return false; }
+  return true;
+}
+
+async function tradeCycle(eligible) {
+  const S = settings, B = book();
+  if (S.mode === 'live' && !pm.hasKeys()) return pause('Live mode needs your Polymarket US API key');
+  let made = 0;
+  for (const c of eligible) {
+    if (!state.running || made >= S.maxTradesPerScan) break;
+    if (!checkBudget()) break;
+    if (B.positions[c.slug]?.status === 'open') continue;
+    if (Object.values(B.positions).some((p) => p.status === 'open' && p.eventSlug === c.eventSlug)) continue;
+    const budget = Math.min(S.maxPerTrade, remaining());
+    const step = c.minQty > 0 && c.minQty < 1 ? c.minQty : 1;
+    const qty = +(Math.floor((budget * 0.97) / c.price / step) * step).toFixed(2);
+    if (qty < step) continue;
+    const cost = +(qty * c.price).toFixed(4);
+    if (cost > budget + 1e-9) continue; // never exceed the per-trade cap
+    const ok = S.mode === 'paper' ? paperTrade(c, qty, cost) : await liveTrade(c, qty, cost, budget);
+    if (ok) made++;
+  }
+  checkBudget();
+}
+
+function recordPosition(c, qty, cost, extra = {}) {
+  const B = book();
+  B.positions[c.slug] = {
+    slug: c.slug, eventSlug: c.eventSlug, event: c.event, outcome: c.outcome, city: c.city, date: c.date, side: c.side,
+    qty, cost, avgPrice: cost / qty, mark: c.price, value: cost, pnl: 0, status: 'open', openedAt: Date.now(), prob: c.prob, ...extra,
+  };
+}
+
+function paperTrade(c, qty, cost) {
+  const B = book();
+  B.spent = +(B.spent + cost).toFixed(4);
+  recordPosition(c, qty, cost);
+  B.trades.unshift({ t: Date.now(), mode: 'paper', slug: c.slug, event: c.event, outcome: c.outcome, side: c.side, qty, price: c.price, cost, prob: c.prob, edge: c.edge, status: 'filled (simulated)' });
+  log('good', `Paper trade: bought ${qty} ${c.side} "${c.outcome}" @ ${c.price.toFixed(2)} = ${money(cost)} (model ${(c.prob * 100).toFixed(0)}%)`);
+  saveState();
+  return true;
+}
+
+function roundTick(x, tick, dir) {
+  const d = Math.max(0, Math.ceil(-Math.log10(tick) - 1e-9));
+  const v = dir === 'up' ? Math.ceil(x / tick - 1e-9) * tick : Math.floor(x / tick + 1e-9) * tick;
+  return Math.min(0.99, Math.max(0.01, v)).toFixed(d);
+}
+
+async function liveTrade(c, qty, cost, budget) {
+  const B = book();
+  // Polymarket US quotes every order in YES (long) terms: buying NO at X means a price of 1 − X.
+  const longPrice = c.side === 'YES' ? roundTick(c.ask, c.tick, 'up') : roundTick(c.bid, c.tick, 'down');
+  const req = {
+    marketSlug: c.slug, type: 'ORDER_TYPE_LIMIT', price: { value: longPrice, currency: 'USD' }, quantity: qty,
+    tif: 'TIME_IN_FORCE_IMMEDIATE_OR_CANCEL', intent: c.side === 'YES' ? 'ORDER_INTENT_BUY_LONG' : 'ORDER_INTENT_BUY_SHORT',
+    manualOrderIndicator: 'MANUAL_ORDER_INDICATOR_AUTOMATIC', synchronousExecution: true, maxBlockTime: '5',
+  };
+  const reserve = +Math.min(budget, cost * 1.02).toFixed(4); // small fee buffer, still within the cap
+  B.spent = +(B.spent + reserve).toFixed(4);
+  saveState();
+  const trade = { t: Date.now(), mode: 'live', slug: c.slug, event: c.event, outcome: c.outcome, side: c.side, qty, price: c.price, cost: reserve, prob: c.prob, edge: c.edge, status: 'sending' };
+  B.trades.unshift(trade);
+  let sent = false;
+  try {
+    const pv = await pm.previewOrder(req).catch((e) => { if (e.status && e.status < 500) throw e; return null; });
+    const pvCost = pv?.order ? pm.num(pv.order.cashOrderQty) : NaN;
+    if (Number.isFinite(pvCost) && pvCost > budget + 0.01) throw Object.assign(new Error(`Preview cost ${money(pvCost)} is above the ${money(budget)} cap`), { status: 400 });
+    sent = true;
+    const r = await pm.createOrder(req);
+    trade.orderId = r.id;
+    let filledQty = NaN, avgPx = NaN;
+    if (Array.isArray(r.executions) && r.executions.length) {
+      let q = 0, n = 0;
+      for (const ex of r.executions) {
+        const eq = pm.num(ex.lastShares ?? ex.quantity ?? ex.qty ?? ex.shares ?? ex.order?.cumQuantity);
+        const ep = pm.num(ex.lastPx ?? ex.price ?? ex.px ?? ex.order?.avgPx);
+        if (Number.isFinite(eq) && Number.isFinite(ep)) { q += eq; n += eq * ep; }
+      }
+      if (q > 0) { filledQty = q; avgPx = n / q; }
+    }
+    if (!Number.isFinite(filledQty) && r.id) {
+      try {
+        const o = await pm.getOrder(r.id);
+        const ord = o.order || o;
+        filledQty = pm.num(ord.cumQuantity); avgPx = pm.num(ord.avgPx);
+      } catch { /* fall through: keep the full reservation */ }
+    }
+    if (Number.isFinite(filledQty)) {
+      if (filledQty <= 0) {
+        B.spent = +(B.spent - reserve).toFixed(4);
+        trade.status = 'not filled (price moved)'; trade.cost = 0;
+        log('info', `Order for "${c.outcome}" was not filled; nothing spent.`);
+      } else {
+        // avgPx may come back in YES terms for a NO order; pick the reading closest to what we expected.
+        let px = Number.isFinite(avgPx) ? avgPx : c.price;
+        if (c.side === 'NO' && Math.abs(1 - px - c.price) < Math.abs(px - c.price)) px = 1 - px;
+        px = +px.toFixed(4);
+        const actual = +(filledQty * px).toFixed(4);
+        B.spent = +(B.spent - reserve + Math.max(actual, 0)).toFixed(4);
+        Object.assign(trade, { status: filledQty < qty ? 'partially filled' : 'filled', qty: filledQty, price: px, cost: actual });
+        recordPosition(c, filledQty, actual, { orderId: r.id });
+        log('good', `LIVE trade: bought ${filledQty} ${c.side} "${c.outcome}" @ ${px.toFixed(3)} = ${money(actual)}`);
+      }
+    } else {
+      trade.status = 'submitted (fill not confirmed — full amount counted)';
+      recordPosition(c, qty, reserve, { orderId: r.id, unconfirmed: true });
+      log('warn', `LIVE order ${r.id || ''} sent for "${c.outcome}"; fill not confirmed, ${money(reserve)} counted against the budget.`);
+    }
+    saveState();
+    return true;
+  } catch (e) {
+    const rejected = !sent || (e.status && e.status < 500);
+    if (rejected) { B.spent = +(B.spent - reserve).toFixed(4); trade.cost = 0; }
+    trade.status = (rejected ? 'rejected: ' : 'error (amount kept on budget to be safe): ') + e.message;
+    log('error', `Order for "${c.outcome}" failed: ${e.message}`);
+    if (e.status === 401) pause('Polymarket rejected the API key (401). Check it in Settings.');
+    saveState();
+    return false;
+  }
+}
+
+// ---------------- public API for the server ----------------
+function control(action) {
+  const B = book();
+  switch (action) {
+    case 'start':
+    case 'resume':
+      if (settings.mode === 'live' && !pm.hasKeys()) throw new Error('Add your Polymarket US API key in Settings first.');
+      if (remaining() < 0.5) throw new Error('Budget is used up. Raise the total spending limit or start a new budget.');
+      state.running = true; state.pausedReason = '';
+      log('info', `Auto-trader started (${settings.mode} mode, ${money(settings.maxPerTrade)}/trade, ${money(remaining())} budget left).`);
+      scan.next = Math.min(scan.next, Date.now() + 1000);
+      break;
+    case 'pause': pause('Paused by you'); break;
+    case 'new-budget':
+      B.spent = 0; B.cycle += 1;
+      log('info', `New budget cycle #${B.cycle}: ${money(settings.totalLimit)} available. Open positions are kept.`);
+      break;
+    case 'reset-benchmarks': B.reached = []; log('info', 'Benchmarks re-armed.'); break;
+    case 'reset-paper':
+      if (settings.mode !== 'paper') throw new Error('Switch to paper mode to reset the paper account.');
+      state.books.paper = newBook(); pnlNow = { total: 0, realized: 0, unrealized: 0 };
+      log('info', 'Paper account reset.');
+      break;
+    case 'scan': scan.next = Date.now(); break;
+    case 'check': checkConnections(); break;
+    case 'demo-on': store.setDemo(true); break;
+    case 'demo-off': store.setDemo(false); break;
+    default: throw new Error('Unknown action');
+  }
+  saveState();
+}
+
+function updateSettings(p) {
+  const S = { ...settings };
+  const numIn = (k, lo, hi) => { if (p[k] == null) return; const v = Number(p[k]); if (!Number.isFinite(v) || v < lo || v > hi) throw new Error(`${k} must be between ${lo} and ${hi}`); S[k] = v; };
+  numIn('maxPerTrade', 0.5, 10000); numIn('totalLimit', 1, 100000);
+  numIn('priceMin', 0.02, 0.97); numIn('priceMax', 0.03, 0.98); numIn('minProb', 0.3, 0.99); numIn('minEdge', 0, 0.5);
+  numIn('maxHoursToResolve', 1, 240); numIn('scanMinutes', 2, 120); numIn('maxTradesPerScan', 1, 5);
+  if (p.allowNo != null) S.allowNo = !!p.allowNo;
+  if (p.benchmarks != null) {
+    if (!Array.isArray(p.benchmarks)) throw new Error('benchmarks must be a list');
+    S.benchmarks = [...new Set(p.benchmarks.map(Number).filter((x) => Number.isFinite(x) && x !== 0).map((x) => +x.toFixed(2)))].slice(0, 12);
+  }
+  if (S.priceMin >= S.priceMax) throw new Error('Minimum price must be below maximum price');
+  if (S.maxPerTrade > S.totalLimit) throw new Error('Per-trade limit cannot be larger than the total spending limit');
+  if (p.dataProxy != null) {
+    const v = String(p.dataProxy).trim();
+    if (v && !/^https:\/\/[^\s]+$/.test(v)) throw new Error('Proxy must start with https://');
+    S.dataProxy = v.slice(0, 300);
+    pm.setProxy(S.dataProxy);
+  }
+  if (p.mode != null) {
+    if (!['paper', 'live'].includes(p.mode)) throw new Error('mode must be paper or live');
+    if (p.mode === 'live' && !pm.hasKeys()) throw new Error('Save and test your Polymarket US API key before switching to live.');
+    if (p.mode !== settings.mode) { state.running = false; state.pausedReason = `Switched to ${p.mode} mode — press Start when ready`; }
+    S.mode = p.mode;
+  }
+  const changed = Object.keys(p).filter((k) => JSON.stringify(p[k]) !== JSON.stringify(settings[k]));
+  settings = S;
+  store.save('settings.json', settings);
+  if (changed.length) log('info', 'Settings updated: ' + changed.join(', '));
+  if (p.mode != null) { scan.next = Date.now(); }
+  return settings;
+}
+
+async function saveKeys(keyId, secret, remember) {
+  const prev = keys;
+  await pm.setKeys(keyId, secret); // throws on a malformed secret
+  try {
+    await pm.balances();
+  } catch (e) {
+    try { if (prev.keyId) await pm.setKeys(prev.keyId, prev.secret); else await pm.setKeys(null); } catch { await pm.setKeys(null); }
+    throw new Error('Polymarket did not accept this key: ' + e.message);
+  }
+  keys = { keyId: String(keyId).trim(), secret: String(secret).trim() };
+  rememberKey = !!remember;
+  if (rememberKey) store.save('keys.json', keys); else store.remove('keys.json');
+  log('good', `Polymarket US API key verified${rememberKey ? ' and saved in this browser' : ' (kept until you close this tab)'}.`);
+}
+
+async function clearKeys() {
+  keys = { keyId: '', secret: '' };
+  await pm.setKeys(null);
+  store.remove('keys.json');
+  if (settings.mode === 'live') { settings.mode = 'paper'; store.save('settings.json', settings); pause('API key removed, switched to paper mode'); }
+  log('info', 'API key removed.');
+}
+
+// Can this browser reach each data source?
+async function checkConnections() {
+  if (conn.checking) return;
+  conn.checking = true;
+  const probe = async (name, what, fn) => { try { await fn(); return { name, what, ok: true }; } catch (e) { return { name, what, ok: false, msg: e.message }; } };
+  const items = await Promise.all([
+    probe('National Weather Service', 'Forecasts, alerts, station readings', () => wx.alerts()),
+    probe('Open-Meteo models', 'GFS, ECMWF, ICON, GEM', () => wx.cityForecast(wx.CITIES[0]).then((f) => { if (f.errors.some((x) => x.startsWith('Open-Meteo'))) throw new Error(f.errors.find((x) => x.startsWith('Open-Meteo')).replace('Open-Meteo: ', '')); })),
+    probe('Polymarket US market data', 'Markets and prices', () => pm.search('temperature', 1)),
+    pm.hasKeys() ? probe('Polymarket US trading', 'Your account and orders', () => pm.balances()) : Promise.resolve({ name: 'Polymarket US trading', what: 'Your account and orders', ok: null, msg: 'Add your API key to test' }),
+  ]);
+  conn = { checking: false, at: Date.now(), items };
+}
+
+function view() {
+  const B = book();
+  const positions = Object.values(B.positions).sort((a, b) => (a.status === 'open' ? -1 : 1) - (b.status === 'open' ? -1 : 1) || b.openedAt - a.openedAt);
+  const next = [...settings.benchmarks].filter((g) => !B.reached.includes(g)).sort((a, b) => Math.abs(a) - Math.abs(b));
+  return {
+    now: Date.now(), mode: settings.mode, running: state.running, pausedReason: state.pausedReason,
+    demo: store.DEMO, conn, rememberKey,
+    hasKeys: pm.hasKeys(), keyId: keys.keyId ? keys.keyId.slice(0, 6) + '…' + keys.keyId.slice(-4) : '',
+    settings,
+    budget: { limit: settings.totalLimit, spent: B.spent, remaining: Math.max(0, remaining()), cycle: B.cycle, perTrade: settings.maxPerTrade },
+    pnl: { ...pnlNow, history: B.pnlHistory },
+    benchmarks: { next: next.find((g) => g > 0) ?? null, lossLimit: next.find((g) => g < 0) ?? null, reached: B.reached },
+    positions, trades: B.trades.slice(0, 300),
+    account: settings.mode === 'live' ? account : null,
+    events: scan.events, scouted: scan.scouted,
+    scan: { at: scan.at, next: scan.next, running: scan.running, durationMs: scan.durationMs, errors: scan.errors, marketsFound: scan.marketsFound },
+    log: state.log.slice(0, 120),
+  };
+}
+
+async function start() {
+  await keysReady;
+  checkConnections();
+  setInterval(() => { if (!scan.running && Date.now() >= scan.next) runScan(); }, 5000);
+}
+
+module.exports = { start, view, control, updateSettings, saveKeys, clearKeys, runScan, checkConnections };
+
+return module.exports; })();
+const E = __m.engine;
+{
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => [...document.querySelectorAll(s)];
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fin = Number.isFinite;
+  const usd = (n, sign = false) => !fin(n) ? '—' : (n < 0 ? '−$' : sign && n > 0 ? '+$' : '$') + Math.abs(n).toFixed(2);
+  const pct = (p) => !fin(p) ? '—' : Math.round(p * 100) + '%';
+  const cents = (p) => !fin(p) ? '—' : (p * 100).toFixed(p < 0.1 ? 1 : 0) + '¢';
+  const dur = (ms) => {
+    if (!fin(ms)) return '—';
+    const m = Math.max(0, Math.round(ms / 60000));
+    if (m < 60) return m + 'm';
+    const h = Math.floor(m / 60);
+    return h < 48 ? `${h}h ${m % 60}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
+  };
+  const clock = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const td = (label, html, cls = '') => `<td data-l="${esc(label)}"${cls ? ` class="${cls}"` : ''}>${html}</td>`;
+  const cls = (n) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
+
+  let S = null, tab = 'home', range = 'ALL', filter = 'ready', formLoaded = false, goalsDraft = null, hover = null;
+
+  // ---------- api ----------
+  // Same interface as the server version, answered by the engine running in this page.
+  async function api(path, body, method = body ? 'POST' : 'GET') {
+    if (path === '/api/state') return E.view();
+    if (path === '/api/settings') return { ok: true, settings: E.updateSettings(body) };
+    if (path === '/api/control') { E.control(body.action); return { ok: true }; }
+    if (path === '/api/keys' && method === 'DELETE') { await E.clearKeys(); return { ok: true }; }
+    if (path === '/api/keys') { await E.saveKeys(body.keyId, body.secret, body.remember); return { ok: true }; }
+    throw new Error('Unknown action');
+  }
+  let toastT;
+  function toast(msg, err = false) {
+    const t = $('#toast'); t.textContent = msg; t.className = 'toast' + (err ? ' err' : ''); t.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 4200);
+  }
+  function confirmBox(title, html, yes = 'Confirm') {
+    return new Promise((res) => {
+      $('#modalTitle').textContent = title; $('#modalBody').innerHTML = html; $('#modalYes').textContent = yes;
+      $('#modal').hidden = false; $('#modalYes').focus();
+      const done = (v) => { $('#modal').hidden = true; $('#modalYes').onclick = $('#modalNo').onclick = null; res(v); };
+      $('#modalYes').onclick = () => done(true); $('#modalNo').onclick = () => done(false);
+    });
+  }
+  async function act(fn, ok) {
+    try { await fn(); if (ok) toast(ok); await poll(); } catch (e) { toast(e.message, true); }
+  }
+
+  // ---------- tabs ----------
+  function show(t) {
+    tab = t;
+    $$('.tab').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === t));
+    $$('.view').forEach((v) => (v.hidden = v.id !== 'view-' + t));
+    if (t === 'settings') { formLoaded = false; }
+    if (location.hash.slice(1) !== t) history.replaceState(null, '', t === 'home' ? location.pathname : '#' + t);
+    render();
+    window.scrollTo({ top: 0 });
+  }
+  $$('.tab').forEach((b) => (b.onclick = () => show(b.dataset.tab)));
+  document.addEventListener('click', (e) => { const g = e.target.closest('[data-goto]'); if (g) { e.preventDefault(); show(g.dataset.goto); } });
+  window.addEventListener('hashchange', () => show(location.hash.slice(1) || 'home'));
+
+  // ---------- render ----------
+  function render() {
+    if (!S) return;
+    $('#demoBanner').hidden = !S.demo;
+    const bad = (S.conn.items || []).filter((c) => c.ok === false);
+    $('#connBanner').hidden = !bad.length;
+    $('#connBanner').innerHTML = bad.length ? `<b>This browser can't reach ${bad.map((c) => esc(c.name)).join(', ')}.</b> ${bad.some((c) => /Polymarket US market/.test(c.name)) ? 'Without market data there is nothing to scout. ' : ''}<a data-goto="settings" href="#settings">See Connections</a> for details and options.` : '';
+    document.title = (S.running ? '● Running · ' : '') + 'Weather Edge';
+    const mp = $('#modePill');
+    mp.textContent = S.mode === 'live' ? 'Live' : 'Paper';
+    mp.className = 'pill' + (S.mode === 'live' ? ' live' : '');
+    const rp = $('#runPill');
+    rp.className = 'pill' + (S.running ? ' run' : /limit|goal/i.test(S.pausedReason) ? ' warn' : '');
+    rp.lastElementChild.textContent = S.running ? 'Running' : 'Paused';
+    if (tab === 'home') renderHome();
+    if (tab === 'weather') renderWeather();
+    if (tab === 'scouted') renderScouted();
+    if (tab === 'positions') renderPositions();
+    if (tab === 'activity') renderActivity();
+    if (tab === 'settings') renderSettings();
+  }
+
+  function setBig(v, label) {
+    $('#pnlBig').textContent = usd(v);
+    $('#pnlLabel').textContent = label || 'Total profit / loss';
+  }
+
+  function renderHome() {
+    const p = S.pnl;
+    if (!hover) setBig(p.total);
+    const chg = $('#pnlChg');
+    chg.className = 'chg ' + cls(p.total);
+    const spentBase = S.positions.reduce((a, x) => a + (x.cost || 0), 0);
+    chg.innerHTML = `${usd(p.total, true)}${spentBase ? ` (${p.total >= 0 ? '+' : ''}${((p.total / spentBase) * 100).toFixed(1)}%)` : ''} <span class="small">· realized ${usd(p.realized, true)} · open ${usd(p.unrealized, true)}</span>`;
+    drawChart();
+
+    // control card
+    const c = $('#control');
+    const limitHit = /spending limit/i.test(S.pausedReason);
+    const next = S.scan.next ? dur(S.scan.next - S.now) : '—';
+    if (S.running) {
+      c.innerHTML = `<div class="msg"><b>Auto-trader is running (${S.mode === 'live' ? 'real money' : 'paper'})</b><span class="small">${S.scan.running ? 'Scanning now…' : 'Next scan in ' + next} · up to ${usd(S.budget.perTrade)} per trade · keep this tab open</span></div><div class="acts"><button class="btn line" data-act="pause">Pause</button></div>`;
+    } else if (limitHit) {
+      c.innerHTML = `<div class="msg"><b>Stopped: total spending limit reached</b><span class="small">${usd(S.budget.spent)} of ${usd(S.budget.limit)} used. Start a new budget or raise the limit to resume.</span></div><div class="acts"><button class="btn line" data-goto="settings">Raise limit</button><button class="btn" data-act="new-budget-resume">New budget &amp; resume</button></div>`;
+    } else {
+      const fresh = /not started|switched/i.test(S.pausedReason);
+      c.innerHTML = `<div class="msg"><b>${esc(S.pausedReason || 'Paused')}</b><span class="small">${S.mode === 'live' ? 'Live mode: orders use real money from your Polymarket US account.' : 'Paper mode: simulated trades at real prices.'}${!S.hasKeys && S.mode === 'live' ? ' Add your API key in Settings.' : ''}</span></div><div class="acts"><button class="btn" data-act="${fresh ? 'start' : 'resume'}">${fresh ? 'Start auto-trader' : 'Resume'}</button></div>`;
+    }
+
+    // positions
+    const open = S.positions.filter((x) => x.status === 'open');
+    $('#homePositions').innerHTML = open.length ? open.slice(0, 6).map(posRow).join('') : `<div class="empty-row">No open positions yet.</div>`;
+    const ready = S.scouted.filter((x) => x.eligible);
+    $('#homeScouted').innerHTML = ready.length ? ready.slice(0, 5).map((x) => `
+      <div class="row"><div><div class="t">${esc(x.side)} · ${esc(x.outcome)}</div><div class="s">${esc(x.event)}</div></div>
+      <div class="r"><b>${cents(x.price)}</b><span class="small">${pct(x.prob)} chance · +${Math.round(x.edge * 100)} pts</span></div></div>`).join('')
+      : `<div class="empty-row">${S.scan.at ? 'Nothing passes your medium-risk rules right now.' : 'First scan is running…'}</div>`;
+
+    // budget
+    const b = S.budget;
+    $('#budgetLeft').textContent = usd(b.remaining);
+    $('#budgetOf').textContent = `left of ${usd(b.limit)}`;
+    const used = Math.min(100, (b.spent / b.limit) * 100);
+    $('#budgetMeter').className = 'meter' + (used > 85 ? ' warn' : '');
+    $('#budgetMeter').firstElementChild.style.width = used + '%';
+    $('#budgetSpent').textContent = usd(b.spent);
+    $('#budgetPer').textContent = usd(b.perTrade);
+    $('#cycleLbl').textContent = b.cycle > 1 ? `cycle ${b.cycle}` : '';
+
+    // goals
+    const g = S.benchmarks;
+    const nextG = g.next;
+    let gh = '';
+    if (nextG != null) {
+      const prog = Math.max(0, Math.min(100, (S.pnl.total / nextG) * 100));
+      gh += `<div class="small">Next goal</div><div style="font-weight:700;font-size:20px">${usd(nextG, true)}</div><div class="meter"><i style="width:${prog}%"></i></div><div class="small">${usd(Math.max(0, nextG - S.pnl.total))} to go</div>`;
+    } else gh += `<div class="small">No profit goal set.</div>`;
+    if (g.lossLimit != null) gh += `<div class="small" style="margin-top:8px">Loss limit: <b class="down">${usd(g.lossLimit)}</b></div>`;
+    gh += `<div class="goal-list">${S.settings.benchmarks.map((x) => `<span class="chip ${g.reached.includes(x) ? 'hit' : x < 0 ? 'loss' : ''}">${g.reached.includes(x) ? '✓ ' : ''}${usd(x, true)}</span>`).join('')}</div>`;
+    $('#goalBox').innerHTML = gh;
+
+    // stats
+    const settled = S.positions.filter((x) => x.status !== 'open');
+    const wins = settled.filter((x) => x.pnl > 0).length;
+    $('#stats').innerHTML = `
+      <dt>Trades made</dt><dd>${S.trades.filter((t) => t.cost > 0).length}</dd>
+      <dt>Open positions</dt><dd>${open.length}</dd>
+      <dt>Settled (won)</dt><dd>${settled.length} (${wins})</dd>
+      <dt>Ready to trade</dt><dd>${ready.length}</dd>
+      <dt>Markets watched</dt><dd>${S.scan.marketsFound || 0}</dd>
+      <dt>Last scan</dt><dd>${S.scan.at ? dur(S.now - S.scan.at) + ' ago' : '—'}</dd>
+      ${S.account?.balance ? `<dt>Account buying power</dt><dd>${usd(S.account.balance.buyingPower)}</dd>` : ''}`;
+  }
+
+  function posRow(x) {
+    return `<div class="row"><div><div class="t">${esc(x.side)} · ${esc(x.outcome)}</div><div class="s">${esc(x.event)} · ${x.qty} sh @ ${cents(x.avgPrice)}</div></div>
+      <div class="r"><b>${usd(x.value)}</b><span class="${cls(x.pnl)} small" style="font-weight:600">${usd(x.pnl, true)}</span></div></div>`;
+  }
+
+  // ---------- chart ----------
+  const svg = $('#chartSvg');
+  function series() {
+    const h = S.pnl.history || [];
+    if (!h.length) return [];
+    const span = { '1D': 864e5, '1W': 7 * 864e5, '1M': 30 * 864e5 }[range];
+    let pts = span ? h.filter((p) => p.t >= S.now - span) : h.slice();
+    if (!span || !pts.length || pts[0].t === h[0].t) pts = [{ t: h[0].t - 60e3, v: 0 }, ...pts];
+    else { const before = h.filter((p) => p.t < S.now - span).pop(); if (before) pts = [{ t: S.now - span, v: before.v }, ...pts]; }
+    pts.push({ t: S.now, v: S.pnl.total });
+    return pts;
+  }
+  function drawChart() {
+    const pts = series();
+    const W = svg.clientWidth, H = svg.clientHeight;
+    $('#chartEmpty').hidden = pts.length > 2;
+    if (pts.length <= 2 || !W) { svg.innerHTML = ''; return; }
+    const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+    let lo = Math.min(0, ...pts.map((p) => p.v)), hi = Math.max(0, ...pts.map((p) => p.v));
+    if (hi - lo < 0.5) { hi += 0.25; lo -= 0.25; }
+    const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+    const x = (t) => ((t - t0) / (t1 - t0 || 1)) * W;
+    const y = (v) => H - ((v - lo) / (hi - lo)) * H;
+    const last = pts[pts.length - 1].v;
+    const col = last < 0 ? 'var(--red)' : 'var(--blue)';
+    const d = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+    svg.innerHTML = `
+      <line x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="#c9ced8" stroke-dasharray="2 4" />
+      <path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+      <g id="hov" style="display:none"><line id="hl" y1="0" y2="${H}" stroke="#c9ced8" /><circle id="hc" r="5" fill="${col}" stroke="#fff" stroke-width="2" /></g>`;
+    svg._pts = pts; svg._x = x; svg._y = y;
+  }
+  function onMove(e) {
+    const pts = svg._pts; if (!pts) return;
+    const r = svg.getBoundingClientRect();
+    const mx = e.clientX - r.left;
+    let best = pts[0];
+    for (const p of pts) if (Math.abs(svg._x(p.t) - mx) < Math.abs(svg._x(best.t) - mx)) best = p;
+    hover = best;
+    const g = svg.querySelector('#hov'); g.style.display = '';
+    svg.querySelector('#hl').setAttribute('x1', svg._x(best.t)); svg.querySelector('#hl').setAttribute('x2', svg._x(best.t));
+    svg.querySelector('#hc').setAttribute('cx', svg._x(best.t)); svg.querySelector('#hc').setAttribute('cy', svg._y(best.v));
+    setBig(best.v, clock(best.t));
+  }
+  svg.addEventListener('pointermove', onMove);
+  svg.addEventListener('pointerleave', () => { hover = null; const g = svg.querySelector('#hov'); if (g) g.style.display = 'none'; if (S) setBig(S.pnl.total); });
+  const chartRO = new ResizeObserver(() => S && tab === 'home' && drawChart());
+  chartRO.observe($('#chart'));
+  $$('.range[data-range]').forEach((b) => (b.onclick = () => { range = b.dataset.range; $$('.range[data-range]').forEach((x) => x.setAttribute('aria-pressed', x === b)); drawChart(); }));
+
+  // ---------- weather ----------
+  function renderWeather() {
+    $('#wxErrors').innerHTML = S.scan.errors.length ? `<div class="errors"><b>Some sources didn't respond on the last scan:</b><ul>${S.scan.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '';
+    const rows = S.events;
+    $('#wxBody').innerHTML = rows.length ? rows.map((e) => {
+      const left = e.changeAt - S.now;
+      return `<tr>
+        ${td('Event', `<div class="t">${esc(e.title)} ${e.severity ? `<span class="badge ${esc(e.severity)}">${esc(e.severity)}</span>` : '<span class="badge ok">Has market</span>'}</div><div class="s">${esc(e.detail)}</div>`)}
+        ${td('Where', esc(e.where))}
+        ${td('Certainty', `<div class="cbar"><div class="meter"><i style="width:${Math.round(e.certainty * 100)}%"></i></div><b>${pct(e.certainty)}</b></div><div class="s">${esc(e.type === 'alert' ? 'NWS: ' + e.certaintyLabel : 'Most likely: ' + e.certaintyLabel)}</div>`)}
+        ${td('Time till change', `<b>${dur(left)}</b><div class="s">${esc(e.changeLabel)}</div>`, 'n')}
+        ${td('Polymarket odds', e.odds ? `<b>${cents(e.odds.price)}</b> <span class="s">${esc(e.odds.label)}</span>` : '<span class="s">No matching market</span>')}
+      </tr>`;
+    }).join('') : `<tr><td colspan="5" class="small">${S.scan.at ? 'No events found on the last scan.' : 'Loading the first scan…'}</td></tr>`;
+  }
+
+  // ---------- scouted ----------
+  $$('.range[data-f]').forEach((b) => (b.onclick = () => { filter = b.dataset.f; $$('.range[data-f]').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderScouted(); }));
+  $('#scanNow').onclick = () => act(() => api('/api/control', { action: 'scan' }), 'Scanning…');
+  function renderScouted() {
+    const list = S.scouted.filter((x) => filter === 'all' || (filter === 'ready' ? x.eligible : x.risk === 'Medium'));
+    $('#scanInfo').textContent = S.scan.at ? `Last scan ${clock(S.scan.at)} · ${S.scan.marketsFound} outcomes priced · next in ${dur(S.scan.next - S.now)}` : 'First scan running…';
+    $('#scoutBody').innerHTML = list.length ? list.map((x) => `<tr>
+      ${td('Market', `<div class="t">${esc(x.outcome)}</div><div class="s">${esc(x.event)}${fin(x.mu) ? ` · forecast ${x.mu.toFixed(1)}° ±${x.sigma.toFixed(1)}` : ''}</div>`)}
+      ${td('Side', `<span class="badge ${x.side}">${x.side}</span>`)}
+      ${td('Price', cents(x.price), 'n')}
+      ${td('Model chance', `<b>${pct(x.prob)}</b>`, 'n')}
+      ${td('Edge', fin(x.edge) ? `<span class="${cls(x.edge)}">${x.edge > 0 ? '+' : ''}${Math.round(x.edge * 100)} pts</span>` : '—', 'n')}
+      ${td('Risk', `<span class="badge ${esc(x.risk)}">${esc(x.risk)}</span>`)}
+      ${td('Resolves', dur(x.hours * 3.6e6), 'n')}
+      ${td('Status', x.eligible ? '<span class="badge ok">Ready</span>' : `<span class="s">${esc(x.reason)}</span>`)}
+    </tr>`).join('') : `<tr><td colspan="8" class="small">${filter === 'ready' ? 'Nothing passes your rules right now. Try "Medium risk" or "All" to see what was considered.' : 'No markets found yet.'}</td></tr>`;
+  }
+
+  // ---------- positions ----------
+  function renderPositions() {
+    $('#posSub').textContent = S.mode === 'live' ? 'Live positions opened by the auto-trader. Below that is everything in your Polymarket US account.' : 'Simulated positions opened by the auto-trader in paper mode.';
+    $('#posBody').innerHTML = S.positions.length ? S.positions.map((x) => `<tr>
+      ${td('Market', `<div class="t">${esc(x.outcome)}</div><div class="s">${esc(x.event)}</div>`)}
+      ${td('Side', `<span class="badge ${x.side}">${x.side}</span>`)}
+      ${td('Shares', x.qty, 'n')}
+      ${td('Avg price', cents(x.avgPrice), 'n')}
+      ${td('Cost', usd(x.cost), 'n')}
+      ${td('Now', cents(x.mark), 'n')}
+      ${td('P/L', `<b class="${cls(x.pnl)}">${usd(x.pnl, true)}</b>`, 'n')}
+      ${td('Status', x.status === 'open' ? `<span class="badge ok">Open</span>${x.unconfirmed ? '<div class="s">fill unconfirmed</div>' : ''}` : `<span class="badge">Settled</span>`)}
+    </tr>`).join('') : `<tr><td colspan="8" class="small">No positions yet.</td></tr>`;
+    const a = S.account;
+    $('#acctWrap').hidden = !a;
+    if (a) {
+      $('#acctInfo').textContent = a.error ? 'Could not load account: ' + a.error : a.balance ? `Balance ${usd(a.balance.current)} · buying power ${usd(a.balance.buyingPower)}` : '';
+      $('#acctBody').innerHTML = a.positions.length ? a.positions.map((x) => `<tr>
+        ${td('Market', `<div class="t">${esc(x.title)}</div><div class="s">${esc(x.outcome)}</div>`)}
+        ${td('Side', `<span class="badge ${x.side}">${x.side}</span>`)}
+        ${td('Shares', x.qty, 'n')}${td('Cost', usd(x.cost), 'n')}${td('Value', usd(x.value), 'n')}
+        ${td('P/L', `<b class="${cls(x.pnl)}">${usd(x.pnl, true)}</b>`, 'n')}
+        ${td('Source', x.bot ? '<span class="badge ok">Auto-trader</span>' : '<span class="badge">Manual</span>')}
+      </tr>`).join('') : `<tr><td colspan="7" class="small">No positions in the account.</td></tr>`;
+    }
+  }
+
+  // ---------- activity ----------
+  function renderActivity() {
+    $('#tradeBody').innerHTML = S.trades.length ? S.trades.map((t) => `<tr>
+      ${td('Time', clock(t.t))}
+      ${td('Market', `<div class="t">${esc(t.outcome)}</div><div class="s">${esc(t.event)}</div>`)}
+      ${td('Side', `<span class="badge ${t.side}">${t.side}</span>`)}
+      ${td('Shares', t.qty, 'n')}${td('Price', cents(t.price), 'n')}${td('Cost', usd(t.cost), 'n')}${td('Model', pct(t.prob), 'n')}
+      ${td('Result', `<span class="s">${esc(t.mode === 'paper' ? 'Paper · ' : 'Live · ')}${esc(t.status)}</span>`)}
+    </tr>`).join('') : `<tr><td colspan="8" class="small">No trades yet.</td></tr>`;
+    $('#logList').innerHTML = S.log.map((l) => `<li><time>${new Date(l.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time><span class="${esc(l.level)}">${esc(l.msg)}</span></li>`).join('') || '<li class="small">Nothing yet.</li>';
+  }
+
+  // ---------- settings ----------
+  function renderSettings() {
+    $('#keyState').innerHTML = S.hasKeys ? `<span class="badge ok">Connected</span> <span class="small">Key ${esc(S.keyId)}</span>` : `<span class="badge">No key saved</span>`;
+    $('#clearKey').hidden = !S.hasKeys;
+    $('#demoToggle').checked = !!S.demo;
+    const ci = S.conn.items || [];
+    $('#connList').innerHTML = S.conn.checking && !ci.length ? '<div class="empty-row">Checking…</div>' : ci.map((c) => `<div class="row"><div><div class="t">${esc(c.name)}</div><div class="s" style="white-space:normal">${esc(c.ok === false ? c.msg : c.what)}</div></div><div class="r"><span class="badge ${c.ok ? 'ok' : c.ok === false ? 'High' : ''}">${c.ok ? 'Connected' : c.ok === false ? 'Blocked' : 'Not tested'}</span></div></div>`).join('');
+    $$('.seg button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === S.mode));
+    if (!formLoaded) {
+      const s = S.settings;
+      $('#maxPerTrade').value = s.maxPerTrade; $('#totalLimit').value = s.totalLimit;
+      $('#priceMin').value = s.priceMin; $('#priceMax').value = s.priceMax;
+      $('#minProb').value = Math.round(s.minProb * 100); $('#minEdge').value = Math.round(s.minEdge * 100);
+      $('#maxHours').value = s.maxHoursToResolve; $('#scanMinutes').value = s.scanMinutes; $('#perScan').value = s.maxTradesPerScan;
+      $('#allowNo').checked = s.allowNo;
+      $('#dataProxy').value = s.dataProxy || '';
+      $('#rememberKey').checked = !!S.rememberKey;
+      goalsDraft = [...s.benchmarks];
+      formLoaded = true;
+    }
+    $('#goalEdit').innerHTML = goalsDraft.length ? goalsDraft.slice().sort((a, b) => a - b).map((g) => `<span class="chip ${S.benchmarks.reached.includes(g) ? 'hit' : g < 0 ? 'loss' : ''}">${g < 0 ? 'Stop at ' : 'Goal '}${usd(g, true)}${S.benchmarks.reached.includes(g) ? ' ✓' : ''}<button aria-label="Remove ${usd(g)}" data-rm="${g}">×</button></span>`).join('') : '<span class="small">No benchmarks.</span>';
+  }
+  $('#goalEdit').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rm]'); if (!b) return;
+    const v = Number(b.dataset.rm); const next = goalsDraft.filter((g) => g !== v);
+    act(async () => { await api('/api/settings', { benchmarks: next }); goalsDraft = next; }, 'Benchmark removed');
+  });
+  $('#addGoal').onclick = () => {
+    const v = Number($('#goalInput').value);
+    if (!fin(v) || v === 0) return toast('Enter an amount like 5 or -5', true);
+    const next = [...new Set([...goalsDraft, +v.toFixed(2)])];
+    act(async () => { await api('/api/settings', { benchmarks: next }); goalsDraft = next; $('#goalInput').value = ''; }, 'Benchmark added');
+  };
+  $('#rearm').onclick = () => act(() => api('/api/control', { action: 'reset-benchmarks' }), 'Benchmarks re-armed');
+  $('#saveLimits').onclick = () => act(() => api('/api/settings', { maxPerTrade: Number($('#maxPerTrade').value), totalLimit: Number($('#totalLimit').value) }), 'Limits saved');
+  $('#newBudget').onclick = async () => {
+    if (await confirmBox('Start a new budget?', `The spent counter goes back to $0, so the trader can spend up to <b>${usd(S.settings.totalLimit)}</b> more. Open positions and history are kept.`, 'Start new budget'))
+      act(() => api('/api/control', { action: 'new-budget' }), 'New budget started');
+  };
+  $('#saveStrategy').onclick = () => act(() => api('/api/settings', {
+    priceMin: Number($('#priceMin').value), priceMax: Number($('#priceMax').value),
+    minProb: Number($('#minProb').value) / 100, minEdge: Number($('#minEdge').value) / 100,
+    maxHoursToResolve: Number($('#maxHours').value), scanMinutes: Number($('#scanMinutes').value),
+    maxTradesPerScan: Number($('#perScan').value), allowNo: $('#allowNo').checked,
+  }), 'Strategy saved');
+  $('#resetPaper').onclick = async () => {
+    if (await confirmBox('Reset the paper account?', 'All simulated trades, positions and the paper P/L chart are deleted. Live data is not touched.', 'Reset'))
+      act(() => api('/api/control', { action: 'reset-paper' }), 'Paper account reset');
+  };
+  $$('.seg button').forEach((b) => (b.onclick = async () => {
+    const mode = b.dataset.mode;
+    if (mode === S.mode) return;
+    if (mode === 'live' && !(await confirmBox('Switch to live trading?', `When you press Start, the trader places <b>real orders</b> on Polymarket US: up to <b>${usd(S.settings.maxPerTrade)}</b> per trade and <b>${usd(S.settings.totalLimit)}</b> in total, using money in your account. Forecast models can be wrong and you can lose what you spend.`, 'Switch to live'))) return;
+    act(() => api('/api/settings', { mode }), mode === 'live' ? 'Live mode on. Press Start on Home when ready.' : 'Paper mode on');
+  }));
+  $('#saveKey').onclick = () => {
+    const keyId = $('#keyId').value.trim(), secret = $('#keySecret').value.trim();
+    if (!keyId || !secret) return toast('Paste both the Key ID and the Secret Key', true);
+    $('#saveKey').disabled = true; $('#saveKey').textContent = 'Testing…';
+    act(async () => { await api('/api/keys', { keyId, secret, remember: $('#rememberKey').checked }); $('#keyId').value = ''; $('#keySecret').value = ''; }, 'Key saved and verified')
+      .finally(() => { $('#saveKey').disabled = false; $('#saveKey').textContent = 'Save & test key'; });
+  };
+  $('#clearKey').onclick = async () => {
+    if (await confirmBox('Remove the API key?', 'The key is deleted from this computer and the trader switches to paper mode.', 'Remove'))
+      act(() => api('/api/keys', null, 'DELETE'), 'Key removed');
+  };
+
+  $('#checkConn').onclick = () => act(async () => { await E.checkConnections(); }, 'Connections checked');
+  $('#saveProxy').onclick = () => act(() => api('/api/settings', { dataProxy: $('#dataProxy').value }), 'Proxy saved');
+  $('#demoToggle').onchange = async (e) => {
+    const on = e.target.checked;
+    if (!(await confirmBox(on ? 'Turn on demo data?' : 'Turn off demo data?', on ? 'The page reloads with made-up markets and prices. Your real settings and history are kept separately and come back when you turn demo off.' : 'The page reloads using real weather and Polymarket US data.', 'Reload'))) { e.target.checked = !on; return; }
+    E.control(on ? 'demo-on' : 'demo-off');
+    location.reload();
+  };
+
+  // ---------- control buttons ----------
+  $('#control').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const a = b.dataset.act;
+    if ((a === 'start' || a === 'resume' || a === 'new-budget-resume') && S.mode === 'live' &&
+      !(await confirmBox('Start live trading?', `Real orders: up to <b>${usd(S.settings.maxPerTrade)}</b> each, <b>${usd(a === 'new-budget-resume' ? S.settings.totalLimit : S.budget.remaining)}</b> budget left.`, 'Start'))) return;
+    if (a === 'new-budget-resume') return act(async () => { await api('/api/control', { action: 'new-budget' }); await api('/api/control', { action: 'resume' }); }, 'New budget started, trader resumed');
+    act(() => api('/api/control', { action: a }), a === 'pause' ? 'Paused' : 'Auto-trader started');
+  });
+
+  // ---------- loop ----------
+  async function poll() {
+    try { S = await api('/api/state'); render(); }
+    catch (e) { toast(e.message, true); }
+  }
+  show(location.hash.slice(1) || 'home');
+  poll();
+  E.start().then(poll);
+  setInterval(poll, 4000);
+}
+
+}
+</script>
+</body>
+</html>
