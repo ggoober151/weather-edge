@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Weather Edge</title>
 <!-- Weather Edge (browser edition). Open this file in Chrome, Edge, Safari or Firefox. Everything runs in your browser; settings are kept in this browser's local storage. -->
+<script>
+  // Account server (Supabase). The publishable key is designed to be public; row-level security keeps each user's data private.
+  window.WE_CLOUD = { url: '', key: '' };
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
 <style>
@@ -199,7 +203,7 @@ td .s { font-size: 13px; color: var(--muted); }
       <button class="tab" role="tab" data-tab="activity">Activity</button>
       <button class="tab" role="tab" data-tab="settings">Settings</button>
     </nav>
-    <div class="status"><span id="modePill" class="pill">Paper</span><span id="runPill" class="pill"><span class="dot"></span><span>Paused</span></span></div>
+    <div class="status"><button id="acctPill" class="pill" data-goto="settings" hidden style="border:0;cursor:pointer">Sign in</button><span id="modePill" class="pill">Paper</span><span id="runPill" class="pill"><span class="dot"></span><span>Paused</span></span></div>
   </div>
 </header>
 
@@ -290,13 +294,18 @@ td .s { font-size: 13px; color: var(--muted); }
     <p class="sub">Changes apply on the next scan. Limits are checked before every order.</p>
     <div class="settings">
       <div>
+        <div class="card" id="authCard">
+          <h3>Account <span class="small" id="syncLine"></span></h3>
+          <div id="authBox"></div>
+        </div>
         <div class="card">
           <h3>Polymarket US API key</h3>
           <div class="keystate" id="keyState"></div>
           <div class="field"><label for="keyId">Key ID</label><input class="input" id="keyId" autocomplete="off" spellcheck="false" placeholder="Paste your Key ID"></div>
           <div class="field"><label for="keySecret">Secret key</label><input class="input" id="keySecret" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your Secret Key"><span class="hint">Used only in this browser to sign requests to Polymarket. It is never sent anywhere else.</span></div>
-          <label class="toggle"><input type="checkbox" id="rememberKey"> Remember key in this browser</label>
-          <p class="small" style="margin:-6px 0 12px">If this is off, you re-enter the key each time you open the page. Only turn it on if this is your own computer and nobody else uses this browser profile.</p>
+          <p class="small" id="keyAcctNote" hidden style="margin:0 0 8px;color:var(--blue-ink)">Signed in: your key is saved to your account, encrypted with your password, so it follows you to any browser.</p>
+          <div id="rememberWrap"><label class="toggle"><input type="checkbox" id="rememberKey"> <span id="rememberLbl">Remember key in this browser</span></label>
+          <p class="small" style="margin:-6px 0 12px">If this is off, you re-enter the key each time you open the page. Only turn it on if this is your own computer and nobody else uses this browser profile. Or create an account to save it encrypted.</p></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="saveKey">Save &amp; test key</button><button class="btn danger" id="clearKey" hidden>Remove key</button></div>
         </div>
         <div class="card">
@@ -386,10 +395,14 @@ function load(name, defaults) {
   }
 }
 
+const listeners = [];
+function onSave(fn) { listeners.push(fn); }
+
 function save(name, obj) {
   const txt = JSON.stringify(obj);
   memory[name] = txt;
   try { localStorage.setItem(PREFIX + name, txt); } catch { /* storage full or blocked: keep in memory */ }
+  for (const fn of listeners) { try { fn(name); } catch { /* ignore */ } }
 }
 
 function remove(name) {
@@ -410,7 +423,7 @@ function deepMerge(base, extra) {
   return base;
 }
 
-module.exports = { load, save, remove, setDemo, DEMO };
+module.exports = { load, save, remove, setDemo, onSave, DEMO };
 
 return module.exports; })();
 __m.polymarket = (() => { const module = { exports: {} };
@@ -1577,13 +1590,49 @@ async function checkConnections() {
   conn = { checking: false, at: Date.now(), items };
 }
 
+// ---------- account sync ----------
+let accountInfo = { configured: false };
+let dataVersion = 0; // bumps when data is replaced from the account, so the UI reloads its forms
+function setAccountInfo(a) { accountInfo = a; }
+
+function exportData() {
+  return { settings, state, keys: keys.keyId ? keys : null };
+}
+
+// Replace local data with data loaded from the user's account. Never auto-starts trading.
+async function importData(d) {
+  if (d.settings) settings = { ...DEFAULT_SETTINGS, ...d.settings };
+  if (d.state && d.state.books) {
+    state = { ...structuredClone(DEFAULT_STATE), ...d.state, books: { paper: { ...newBook(), ...d.state.books.paper }, live: { ...newBook(), ...d.state.books.live } } };
+  }
+  state.running = false;
+  state.pausedReason = 'Loaded from your account. Press Start when ready';
+  pm.setProxy(settings.dataProxy);
+  store.save('settings.json', settings);
+  saveState();
+  await useKeys(d.keys);
+  dataVersion++;
+  scan.next = Date.now();
+}
+
+// Use a key that came from the account (kept in memory; saved locally only if "remember" is on).
+async function useKeys(k) {
+  if (!k?.keyId || !k?.secret) return false;
+  try {
+    await pm.setKeys(k.keyId, k.secret);
+    keys = { keyId: k.keyId, secret: k.secret };
+    if (rememberKey) store.save('keys.json', keys);
+    return true;
+  } catch (e) { log('error', 'Key from your account could not be loaded: ' + e.message); return false; }
+}
+
 function view() {
   const B = book();
   const positions = Object.values(B.positions).sort((a, b) => (a.status === 'open' ? -1 : 1) - (b.status === 'open' ? -1 : 1) || b.openedAt - a.openedAt);
   const next = [...settings.benchmarks].filter((g) => !B.reached.includes(g)).sort((a, b) => Math.abs(a) - Math.abs(b));
   return {
     now: Date.now(), mode: settings.mode, running: state.running, pausedReason: state.pausedReason,
-    demo: store.DEMO, conn, rememberKey,
+    demo: store.DEMO, conn, rememberKey, auth: accountInfo, dataVersion,
     hasKeys: pm.hasKeys(), keyId: keys.keyId ? keys.keyId.slice(0, 6) + '…' + keys.keyId.slice(-4) : '',
     settings,
     budget: { limit: settings.totalLimit, spent: B.spent, remaining: Math.max(0, remaining()), cycle: B.cycle, perTrade: settings.maxPerTrade },
@@ -1603,10 +1652,237 @@ async function start() {
   setInterval(() => { if (!scan.running && Date.now() >= scan.next) runScan(); }, 5000);
 }
 
-module.exports = { start, view, control, updateSettings, saveKeys, clearKeys, runScan, checkConnections };
+module.exports = { start, view, control, updateSettings, saveKeys, clearKeys, runScan, checkConnections, exportData, importData, useKeys, setAccountInfo };
+
+return module.exports; })();
+__m.cloud = (() => { const module = { exports: {} };
+// Email + password accounts (Supabase). Saves settings and progress to the user's own row,
+// and the Polymarket key encrypted in this browser with a key derived from the user's password,
+// so the database only ever holds unreadable ciphertext for it.
+const store = require('./store');
+const E = require('./engine');
+
+const LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js';
+const TABLE = 'weather_edge_data';
+const CFG = (typeof window !== 'undefined' && window.WE_CLOUD) || {};
+const configured = !!(CFG.url && CFG.key) && !store.DEMO;
+const enc = new TextEncoder(), dec = new TextDecoder();
+const b64e = (u8) => btoa(String.fromCharCode(...new Uint8Array(u8)));
+const b64d = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+let sb = null, user = null, aes = null, salt = null, timer = null, pushing = false, ready = false;
+let info = { configured, status: configured ? 'loading' : 'off', email: '', lastSync: null, syncing: false, error: '', message: '' };
+const set = (patch) => { info = { ...info, ...patch }; E.setAccountInfo(info); };
+set({});
+
+// ---------- small IndexedDB helper: keeps the derived (non-extractable) key on this device ----------
+function idb(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('weather-edge', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('keys');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('keys', mode);
+      const req = fn(tx.objectStore('keys'));
+      tx.oncomplete = () => resolve(req?.result);
+      tx.onerror = () => reject(tx.error);
+    };
+  });
+}
+const idbGet = (k) => idb('readonly', (s) => s.get(k)).catch(() => null);
+const idbPut = (k, v) => idb('readwrite', (s) => s.put(v, k)).catch(() => null);
+const idbDel = (k) => idb('readwrite', (s) => s.delete(k)).catch(() => null);
+
+// ---------- crypto ----------
+async function deriveKey(password, saltB64) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64d(saltB64), iterations: 310000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function encrypt(obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, enc.encode(JSON.stringify(obj))));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12);
+  return b64e(out);
+}
+async function decrypt(b64, key = aes) {
+  const all = b64d(b64);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, key, all.slice(12));
+  return JSON.parse(dec.decode(pt));
+}
+const newSalt = () => b64e(crypto.getRandomValues(new Uint8Array(16)));
+
+// ---------- library + rows ----------
+function loadLib() {
+  if (window.supabase?.createClient) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = LIB; s.async = true;
+    s.onload = () => resolve(); s.onerror = () => reject(new Error('Could not load the account library (offline, or blocked by your network)'));
+    document.head.appendChild(s);
+  });
+}
+const msg = (e) => {
+  const m = String(e?.message || e || 'Something went wrong');
+  if (/invalid login credentials/i.test(m)) return 'Wrong email or password.';
+  if (/email not confirmed/i.test(m)) return 'Please confirm your email first. Check your inbox for the link.';
+  if (/already registered|already exists/i.test(m)) return 'An account with this email already exists. Try signing in.';
+  if (/password should be at least/i.test(m)) return 'Password must be at least 8 characters.';
+  if (/failed to fetch|network/i.test(m)) return "Couldn't reach the account server. Check your internet connection.";
+  return m;
+};
+async function fetchRow() {
+  const { data, error } = await sb.from(TABLE).select('data, enc_key, enc_salt, updated_at').eq('user_id', user.id).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+const lastPushKey = () => 'we:lastpush:' + user.id;
+const getLastPush = () => { try { return Number(localStorage.getItem(lastPushKey())) || 0; } catch { return 0; } };
+const setLastPush = (t) => { try { localStorage.setItem(lastPushKey(), String(t)); } catch { /* none */ } };
+
+// ---------- sync ----------
+async function push() {
+  if (!ready || !user || pushing) return;
+  pushing = true; set({ syncing: true });
+  try {
+    const { settings, state, keys } = E.exportData();
+    const row = { user_id: user.id, data: { settings, state, v: 1 }, enc_salt: salt, updated_at: new Date().toISOString() };
+    if (aes) row.enc_key = keys ? await encrypt(keys) : null; // locked: leave the saved key alone
+    const { error } = await sb.from(TABLE).upsert(row, { onConflict: 'user_id' });
+    if (error) throw error;
+    setLastPush(Date.parse(row.updated_at));
+    set({ lastSync: Date.now(), error: '' });
+  } catch (e) {
+    set({ error: 'Not saved to your account: ' + msg(e) });
+  } finally {
+    pushing = false; set({ syncing: false });
+  }
+}
+function schedule(ms = 4000) { clearTimeout(timer); timer = setTimeout(push, ms); }
+store.onSave((name) => { if (ready && (name === 'state.json' || name === 'settings.json' || name === 'keys.json')) schedule(); });
+
+// Bring the account and this browser together after sign-in or page load.
+async function reconcile({ password } = {}) {
+  ready = false;
+  const row = await fetchRow();
+  salt = row?.enc_salt || salt || newSalt();
+  if (password) { aes = await deriveKey(password, salt); await idbPut(user.id, aes); }
+  else aes = (await idbGet(user.id)) || null;
+
+  let keys = null, locked = false;
+  if (row?.enc_key) {
+    if (!aes) locked = true;
+    else { try { keys = await decrypt(row.enc_key); } catch { locked = true; aes = null; await idbDel(user.id); } }
+  }
+  const cloudNewer = row?.data?.state && Date.parse(row.updated_at) > getLastPush();
+  if (cloudNewer) {
+    await E.importData({ ...row.data, keys });
+    set({ message: 'Loaded your saved progress.' });
+  } else if (keys && !E.exportData().keys) {
+    await E.useKeys(keys);
+  }
+  set({ status: locked ? 'locked' : 'signedIn', email: user.email, error: '' });
+  ready = true;
+  if (!cloudNewer) await push();
+  else setLastPush(Date.parse(row.updated_at));
+}
+
+// ---------- public ----------
+async function init() {
+  if (!configured) return;
+  try {
+    await loadLib();
+    sb = window.supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'we-auth', detectSessionInUrl: true } });
+    sb.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') { user = session?.user || user; set({ status: 'recovery', email: user?.email || '' }); }
+      if (event === 'SIGNED_OUT') { user = null; aes = null; ready = false; set({ status: 'signedOut', email: '' }); }
+    });
+    const { data } = await sb.auth.getSession();
+    if (data.session?.user && info.status !== 'recovery') {
+      user = data.session.user;
+      await reconcile();
+    } else if (info.status !== 'recovery') set({ status: 'signedOut' });
+  } catch (e) {
+    set({ status: 'signedOut', error: msg(e) });
+  }
+}
+
+async function signIn(email, password) {
+  if (!sb) throw new Error(info.error || 'Accounts are not available right now.');
+  const { data, error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+  if (error) throw new Error(msg(error));
+  user = data.user;
+  await reconcile({ password });
+}
+
+async function signUp(email, password) {
+  if (!sb) throw new Error(info.error || 'Accounts are not available right now.');
+  if (password.length < 8) throw new Error('Password must be at least 8 characters.');
+  const redirect = location.origin + location.pathname;
+  const { data, error } = await sb.auth.signUp({ email: email.trim(), password, options: { emailRedirectTo: redirect } });
+  if (error) throw new Error(msg(error));
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) throw new Error('An account with this email already exists. Try signing in.');
+  if (!data.session) { set({ status: 'confirm', email: email.trim() }); return 'confirm'; }
+  user = data.user;
+  await reconcile({ password });
+  return 'signedIn';
+}
+
+async function signOut() {
+  if (!user) return;
+  clearTimeout(timer);
+  await push();
+  const id = user.id;
+  ready = false;
+  await idbDel(id);
+  await sb.auth.signOut();
+  user = null; aes = null;
+  if (E.exportData().keys && !E.view().rememberKey) await E.clearKeys(); // don't leave the key behind
+  set({ status: 'signedOut', email: '', lastSync: null, message: '' });
+}
+
+async function unlock(password) {
+  if (!user) throw new Error('Sign in first.');
+  const row = await fetchRow();
+  if (!row?.enc_key) { set({ status: 'signedIn' }); return; }
+  const key = await deriveKey(password, row.enc_salt);
+  let keys;
+  try { keys = await decrypt(row.enc_key, key); } catch { throw new Error('That password doesn’t unlock the saved key.'); }
+  aes = key; salt = row.enc_salt;
+  await idbPut(user.id, aes);
+  await E.useKeys(keys);
+  set({ status: 'signedIn' });
+}
+
+async function resetPassword(email) {
+  if (!sb) throw new Error('Accounts are not available right now.');
+  const { error } = await sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + location.pathname });
+  if (error) throw new Error(msg(error));
+}
+
+async function setNewPassword(password) {
+  if (password.length < 8) throw new Error('Password must be at least 8 characters.');
+  const { data, error } = await sb.auth.updateUser({ password });
+  if (error) throw new Error(msg(error));
+  user = data.user || user;
+  // The old encrypted key can't be read with the new password. Start a new one.
+  salt = newSalt();
+  aes = await deriveKey(password, salt);
+  await idbPut(user.id, aes);
+  ready = true;
+  set({ status: 'signedIn', email: user.email, message: E.exportData().keys ? 'Password updated.' : 'Password updated. Re-enter your Polymarket API key in Settings.' });
+  try { history.replaceState(null, '', location.pathname + '#settings'); } catch { /* none */ }
+  await push();
+}
+
+const syncNow = () => { if (ready) { clearTimeout(timer); return push(); } };
+const clearMessage = () => set({ message: '' });
+const backToSignIn = () => set({ status: 'signedOut', error: '' });
+
+module.exports = { init, signIn, signUp, signOut, unlock, resetPassword, setNewPassword, syncNow, clearMessage, backToSignIn, configured };
 
 return module.exports; })();
 const E = __m.engine;
+const C = __m.cloud;
 {
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => [...document.querySelectorAll(s)];
@@ -1626,7 +1902,7 @@ const E = __m.engine;
   const td = (label, html, cls = '') => `<td data-l="${esc(label)}"${cls ? ` class="${cls}"` : ''}>${html}</td>`;
   const cls = (n) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
 
-  let S = null, tab = 'home', range = 'ALL', filter = 'ready', formLoaded = false, goalsDraft = null, hover = null;
+  let seenVersion = 0, S = null, tab = 'home', range = 'ALL', filter = 'ready', formLoaded = false, goalsDraft = null, hover = null;
 
   // ---------- api ----------
   // Same interface as the server version, answered by the engine running in this page.
@@ -1678,6 +1954,12 @@ const E = __m.engine;
     $('#connBanner').hidden = !bad.length;
     $('#connBanner').innerHTML = bad.length ? `<b>This browser can't reach ${bad.map((c) => esc(c.name)).join(', ')}.</b> ${bad.some((c) => /Polymarket US market/.test(c.name)) ? 'Without market data there is nothing to scout. ' : ''}<a data-goto="settings" href="#settings">See Connections</a> for details and options.` : '';
     document.title = (S.running ? '● Running · ' : '') + 'Weather Edge';
+    const A = S.auth || {};
+    const ap = $('#acctPill');
+    ap.hidden = !A.configured;
+    ap.textContent = A.status === 'signedIn' ? (A.email || '').split('@')[0] : A.status === 'locked' ? 'Unlock key' : 'Sign in';
+    ap.className = 'pill' + (A.status === 'signedIn' ? ' run' : A.status === 'locked' ? ' warn' : '');
+    if (A.message) { toast(A.message); C.clearMessage(); }
     const mp = $('#modePill');
     mp.textContent = S.mode === 'live' ? 'Live' : 'Paper';
     mp.className = 'pill' + (S.mode === 'live' ? ' live' : '');
@@ -1901,8 +2183,12 @@ const E = __m.engine;
   // ---------- settings ----------
   function renderSettings() {
     if (!S) return;
+    renderAuth();
     $('#keyState').innerHTML = S.hasKeys ? `<span class="badge ok">Connected</span> <span class="small">Key ${esc(S.keyId)}</span>` : `<span class="badge">No key saved</span>`;
     $('#clearKey').hidden = !S.hasKeys;
+    const signed = S.auth?.status === 'signedIn';
+    $('#keyAcctNote').hidden = !signed;
+    $('#rememberWrap').hidden = signed;
     $('#demoToggle').checked = !!S.demo;
     const ci = S.conn.items || [];
     $('#connList').innerHTML = S.conn.checking && !ci.length ? '<div class="empty-row">Checking…</div>' : ci.map((c) => `<div class="row"><div><div class="t">${esc(c.name)}</div><div class="s" style="white-space:normal">${esc(c.ok === false ? c.msg : c.what)}</div></div><div class="r"><span class="badge ${c.ok ? 'ok' : c.ok === false ? 'High' : ''}">${c.ok ? 'Connected' : c.ok === false ? 'Blocked' : 'Not tested'}</span></div></div>`).join('');
@@ -1958,12 +2244,12 @@ const E = __m.engine;
     const keyId = $('#keyId').value.trim(), secret = $('#keySecret').value.trim();
     if (!keyId || !secret) return toast('Paste both the Key ID and the Secret Key', true);
     $('#saveKey').disabled = true; $('#saveKey').textContent = 'Testing…';
-    act(async () => { await api('/api/keys', { keyId, secret, remember: $('#rememberKey').checked }); $('#keyId').value = ''; $('#keySecret').value = ''; }, 'Key saved and verified')
+    act(async () => { await api('/api/keys', { keyId, secret, remember: $('#rememberKey').checked }); $('#keyId').value = ''; $('#keySecret').value = ''; C.syncNow(); }, 'Key saved and verified')
       .finally(() => { $('#saveKey').disabled = false; $('#saveKey').textContent = 'Save & test key'; });
   };
   $('#clearKey').onclick = async () => {
     if (await confirmBox('Remove the API key?', 'The key is deleted from this computer and the trader switches to paper mode.', 'Remove'))
-      act(() => api('/api/keys', null, 'DELETE'), 'Key removed');
+      act(async () => { await api('/api/keys', null, 'DELETE'); C.syncNow(); }, 'Key removed');
   };
 
   $('#checkConn').onclick = () => act(async () => { await E.checkConnections(); }, 'Connections checked');
@@ -1974,6 +2260,56 @@ const E = __m.engine;
     E.control(on ? 'demo-on' : 'demo-off');
     location.reload();
   };
+
+  // ---------- account ----------
+  let authKey = '';
+  function renderAuth() {
+    const A = S.auth || {};
+    const key = A.status + '|' + A.email + '|' + (S.demo ? 1 : 0);
+    const sync = $('#syncLine');
+    sync.textContent = A.status === 'signedIn' ? (A.syncing ? 'Saving…' : A.error ? 'Not saved' : A.lastSync ? 'Saved ' + (S.now - A.lastSync < 60e3 ? 'just now' : dur(S.now - A.lastSync) + ' ago') : '') : '';
+    sync.style.color = A.error ? 'var(--red)' : '';
+    const errEl = $('#authErr');
+    if (key === authKey) { if (errEl) errEl.textContent = A.error || ''; return; }
+    authKey = key;
+    const box = $('#authBox');
+    const err = `<p class="small" id="authErr" style="color:var(--red);margin:8px 0 0">${esc(A.error || '')}</p>`;
+    const emailF = `<div class="field"><label for="authEmail">Email</label><input class="input" id="authEmail" type="email" autocomplete="email" spellcheck="false"></div>`;
+    const pwF = (id, label, ac) => `<div class="field"><label for="${id}">${label}</label><input class="input" id="${id}" type="password" autocomplete="${ac}"></div>`;
+    if (!A.configured) box.innerHTML = `<p class="small" style="margin:0">${S.demo ? 'Accounts are off while demo data is on.' : 'Accounts aren’t set up on this site yet. Your progress is saved in this browser for now.'}</p>`;
+    else if (A.status === 'loading') box.innerHTML = '<p class="small" style="margin:0">Checking your account…</p>';
+    else if (A.status === 'signedOut') box.innerHTML = `<p class="small" style="margin:0 0 12px">Save your settings, progress and API key to an account so they follow you to any browser or device.</p>${emailF}${pwF('authPw', 'Password', 'current-password')}
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-auth="in">Sign in</button><button class="btn line" data-auth="up">Create account</button><button class="btn ghost sm" data-auth="forgot" style="min-height:44px">Forgot password?</button></div>${err}`;
+    else if (A.status === 'confirm') box.innerHTML = `<p style="margin:0 0 12px">We sent a confirmation link to <b>${esc(A.email)}</b>. Click it (check spam too), then sign in here.</p><button class="btn ghost" data-auth="back">Back to sign in</button>${err}`;
+    else if (A.status === 'signedIn') box.innerHTML = `<p style="margin:0 0 12px">Signed in as <b>${esc(A.email)}</b>. Settings, trades, history and your API key are saved to your account automatically.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-auth="sync">Save now</button><button class="btn line" data-auth="out">Sign out</button></div>${err}`;
+    else if (A.status === 'locked') box.innerHTML = `<p style="margin:0 0 12px">Signed in as <b>${esc(A.email)}</b>. Your saved API key is locked on this device. Enter your password to unlock it.</p>${pwF('authPw', 'Password', 'current-password')}<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-auth="unlock">Unlock</button><button class="btn line" data-auth="out">Sign out</button></div>${err}`;
+    else if (A.status === 'recovery') box.innerHTML = `<p style="margin:0 0 12px">Choose a new password for <b>${esc(A.email)}</b>.</p>${pwF('authPw', 'New password (8+ characters)', 'new-password')}<button class="btn" data-auth="newpw">Save new password</button><p class="small" style="margin:8px 0 0">Your saved API key was encrypted with your old password, so you'll need to paste it again afterwards.</p>${err}`;
+  }
+  $('#authBox').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-auth]'); if (!b) return;
+    const a = b.dataset.auth;
+    const email = $('#authEmail')?.value || '', pw = $('#authPw')?.value || '';
+    const need = (ok, m) => { if (!ok) { toast(m, true); throw 0; } };
+    try {
+      if (a === 'in' || a === 'up') need(email && pw, 'Enter your email and password');
+      if (a === 'forgot') need(email, 'Enter your email above first');
+      if (a === 'unlock' || a === 'newpw') need(pw, 'Enter your password');
+    } catch { return; }
+    if (a === 'up' && !(await confirmBox('Create your account?', `Your settings and progress will be saved to <b>${esc(email)}</b>. Your Polymarket key is encrypted with your password before it's saved. If you ever reset your password, you'll paste the key again.`, 'Create account'))) return;
+    b.disabled = true;
+    const label = b.textContent; b.textContent = 'Please wait…';
+    try {
+      if (a === 'in') { await C.signIn(email, pw); toast('Signed in'); }
+      if (a === 'up') { const r = await C.signUp(email, pw); toast(r === 'confirm' ? 'Check your email to confirm your account' : 'Account created. Your progress is saved.'); }
+      if (a === 'forgot') { await C.resetPassword(email); toast('If that email has an account, a reset link is on its way'); }
+      if (a === 'out') { await C.signOut(); toast('Signed out'); }
+      if (a === 'sync') { await C.syncNow(); toast('Saved to your account'); }
+      if (a === 'unlock') { await C.unlock(pw); toast('API key unlocked'); }
+      if (a === 'newpw') { await C.setNewPassword(pw); }
+      if (a === 'back') C.backToSignIn();
+    } catch (err) { toast(err.message, true); }
+    finally { b.disabled = false; b.textContent = label; await poll(); }
+  });
 
   // ---------- control buttons ----------
   $('#control').addEventListener('click', async (e) => {
@@ -1987,12 +2323,13 @@ const E = __m.engine;
 
   // ---------- loop ----------
   async function poll() {
-    try { S = await api('/api/state'); render(); }
+    try { S = await api('/api/state'); if (S.dataVersion !== seenVersion) { seenVersion = S.dataVersion; formLoaded = false; } render(); }
     catch (e) { toast(e.message, true); }
   }
   show(['home','weather','scouted','positions','activity','settings'].includes(startTab()) ? startTab() : 'home');
   poll();
   E.start().then(poll);
+  C.init().then(poll);
   setInterval(poll, 4000);
 }
 
