@@ -1661,13 +1661,14 @@ const E = __m.engine;
     $$('.tab').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === t));
     $$('.view').forEach((v) => (v.hidden = v.id !== 'view-' + t));
     if (t === 'settings') { formLoaded = false; }
-    if (location.hash.slice(1) !== t) history.replaceState(null, '', t === 'home' ? location.pathname : '#' + t);
+    try { if (location.hash.slice(1) !== t) history.replaceState(null, '', t === 'home' ? location.pathname : '#' + t); } catch { /* some embedded previews block address changes */ }
     render();
     window.scrollTo({ top: 0 });
   }
   $$('.tab').forEach((b) => (b.onclick = () => show(b.dataset.tab)));
   document.addEventListener('click', (e) => { const g = e.target.closest('[data-goto]'); if (g) { e.preventDefault(); show(g.dataset.goto); } });
-  window.addEventListener('hashchange', () => show(location.hash.slice(1) || 'home'));
+  const startTab = () => { try { return location.hash.slice(1) || 'home'; } catch { return 'home'; } };
+  window.addEventListener('hashchange', () => show(startTab()));
 
   // ---------- render ----------
   function render() {
@@ -1697,6 +1698,7 @@ const E = __m.engine;
   }
 
   function renderHome() {
+    if (!S) return;
     const p = S.pnl;
     if (!hover) setBig(p.total);
     const chg = $('#pnlChg');
@@ -1781,6 +1783,7 @@ const E = __m.engine;
     return pts;
   }
   function drawChart() {
+    if (!S) return;
     const pts = series();
     const W = svg.clientWidth, H = svg.clientHeight;
     $('#chartEmpty').hidden = pts.length > 2;
@@ -1820,6 +1823,7 @@ const E = __m.engine;
 
   // ---------- weather ----------
   function renderWeather() {
+    if (!S) return;
     $('#wxErrors').innerHTML = S.scan.errors.length ? `<div class="errors"><b>Some sources didn't respond on the last scan:</b><ul>${S.scan.errors.map((e) => `<li>${esc(e)}</li>`).join('')}</ul></div>` : '';
     const rows = S.events;
     $('#wxBody').innerHTML = rows.length ? rows.map((e) => {
@@ -1838,6 +1842,7 @@ const E = __m.engine;
   $$('.range[data-f]').forEach((b) => (b.onclick = () => { filter = b.dataset.f; $$('.range[data-f]').forEach((x) => x.setAttribute('aria-pressed', x === b)); renderScouted(); }));
   $('#scanNow').onclick = () => act(() => api('/api/control', { action: 'scan' }), 'Scanning…');
   function renderScouted() {
+    if (!S) return;
     const list = S.scouted.filter((x) => filter === 'all' || (filter === 'ready' ? x.eligible : x.risk === 'Medium'));
     $('#scanInfo').textContent = S.scan.at ? `Last scan ${clock(S.scan.at)} · ${S.scan.marketsFound} outcomes priced · next in ${dur(S.scan.next - S.now)}` : 'First scan running…';
     $('#scoutBody').innerHTML = list.length ? list.map((x) => `<tr>
@@ -1854,6 +1859,7 @@ const E = __m.engine;
 
   // ---------- positions ----------
   function renderPositions() {
+    if (!S) return;
     $('#posSub').textContent = S.mode === 'live' ? 'Live positions opened by the auto-trader. Below that is everything in your Polymarket US account.' : 'Simulated positions opened by the auto-trader in paper mode.';
     $('#posBody').innerHTML = S.positions.length ? S.positions.map((x) => `<tr>
       ${td('Market', `<div class="t">${esc(x.outcome)}</div><div class="s">${esc(x.event)}</div>`)}
@@ -1881,6 +1887,7 @@ const E = __m.engine;
 
   // ---------- activity ----------
   function renderActivity() {
+    if (!S) return;
     $('#tradeBody').innerHTML = S.trades.length ? S.trades.map((t) => `<tr>
       ${td('Time', clock(t.t))}
       ${td('Market', `<div class="t">${esc(t.outcome)}</div><div class="s">${esc(t.event)}</div>`)}
@@ -1893,6 +1900,7 @@ const E = __m.engine;
 
   // ---------- settings ----------
   function renderSettings() {
+    if (!S) return;
     $('#keyState').innerHTML = S.hasKeys ? `<span class="badge ok">Connected</span> <span class="small">Key ${esc(S.keyId)}</span>` : `<span class="badge">No key saved</span>`;
     $('#clearKey').hidden = !S.hasKeys;
     $('#demoToggle').checked = !!S.demo;
@@ -1982,7 +1990,7 @@ const E = __m.engine;
     try { S = await api('/api/state'); render(); }
     catch (e) { toast(e.message, true); }
   }
-  show(location.hash.slice(1) || 'home');
+  show(['home','weather','scouted','positions','activity','settings'].includes(startTab()) ? startTab() : 'home');
   poll();
   E.start().then(poll);
   setInterval(poll, 4000);
