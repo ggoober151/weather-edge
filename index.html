@@ -234,7 +234,7 @@ td .s { font-size: 13px; color: var(--muted); }
           <div class="big" style="font-size:30px" id="budgetLeft">$20.00</div>
           <div class="small" id="budgetOf">left of $20.00</div>
           <div class="meter" id="budgetMeter"><i style="width:0%"></i></div>
-          <dl class="kv"><dt>Spent</dt><dd id="budgetSpent">$0.00</dd><dt>Max per trade</dt><dd id="budgetPer">$3.00</dd></dl>
+          <dl class="kv"><dt>Spent</dt><dd id="budgetSpent">$0.00</dd><dt>Bet size</dt><dd id="budgetPer">$0.75–$3.00</dd></dl>
         </div>
         <div class="card">
           <h3>Benchmarks <a class="small" data-goto="settings" style="cursor:pointer">Edit</a></h3>
@@ -340,10 +340,11 @@ td .s { font-size: 13px; color: var(--muted); }
         <div class="card">
           <h3>Spending limits</h3>
           <div class="two">
+            <div class="field"><label for="minPerTrade">Min per trade</label><div class="money"><input class="input" id="minPerTrade" type="number" min="0.01" step="0.05" inputmode="decimal"></div></div>
             <div class="field"><label for="maxPerTrade">Max per trade</label><div class="money"><input class="input" id="maxPerTrade" type="number" min="0.5" step="0.5" inputmode="decimal"></div></div>
             <div class="field"><label for="totalLimit">Total spending limit</label><div class="money"><input class="input" id="totalLimit" type="number" min="1" step="1" inputmode="decimal"></div></div>
           </div>
-          <p class="small" style="margin:0 0 12px">When the total is used up, trading stops until you resume. To resume, raise the limit or start a new budget. Open positions are kept.</p>
+          <p class="small" style="margin:0 0 12px">Trades that would cost less than the minimum are skipped. When the total is used up, trading stops until you resume. To resume, raise the limit or start a new budget. Open positions are kept.</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="saveLimits">Save limits</button><button class="btn ghost" id="newBudget">Start new budget</button></div>
         </div>
         <div class="card">
@@ -1009,15 +1010,16 @@ const model = require('./model');
 
 const DEFAULT_SETTINGS = {
   mode: 'paper',            // 'paper' (simulated fills) or 'live' (real orders on Polymarket US)
+  minPerTrade: 0.75,        // USD: smallest bet it will place
   maxPerTrade: 3,           // USD per trade
   totalLimit: 20,           // USD total budget per cycle
   benchmarks: [5, 10],      // pause when total P/L reaches these (negative numbers = loss limits)
   priceMin: 0.3,            // "medium risk" price band for the side you buy
   priceMax: 0.8,
-  minProb: 0.55,            // model must give at least this chance of winning
+  minProb: 0.5,             // model must give at least this chance of winning
   minEdge: 0.06,            // model probability minus price
   maxHoursToResolve: 72,
-  scanMinutes: 10,
+  scanMinutes: 3,
   maxTradesPerScan: 1,
   allowNo: true,
   dataProxy: '',           // optional prefix for public market data, e.g. https://proxy.example/?url={url}
@@ -1026,6 +1028,16 @@ const newBook = () => ({ spent: 0, cycle: 1, trades: [], positions: {}, pnlHisto
 const DEFAULT_STATE = { running: false, pausedReason: 'Not started yet', books: { paper: newBook(), live: newBook() }, log: [] };
 
 let settings = store.load('settings.json', DEFAULT_SETTINGS);
+// One-time update for browsers that saved settings before v2: apply the new defaults.
+{
+  const saved = store.load('settings.json', {});
+  if (Object.keys(saved).length && !(saved.v >= 2)) {
+    Object.assign(settings, { minPerTrade: 0.75, minProb: 0.5, scanMinutes: 3, v: 2 });
+    if (settings.maxPerTrade < settings.minPerTrade) settings.maxPerTrade = settings.minPerTrade;
+    store.save('settings.json', settings);
+  }
+  settings.v = 2;
+}
 let state = store.load('state.json', DEFAULT_STATE);
 let keys = store.load('keys.json', { keyId: '', secret: '' });
 let rememberKey = !!keys.keyId;
@@ -1364,9 +1376,10 @@ function checkBenchmarks() {
 
 // ---------------- trading ----------------
 const remaining = () => +(settings.totalLimit - book().spent).toFixed(4);
+const minLeft = () => Math.max(0.01, settings.minPerTrade || 0.75);
 
 function checkBudget() {
-  if (remaining() < 0.5) { pause('Total spending limit reached'); return false; }
+  if (remaining() < minLeft()) { pause('Total spending limit reached'); return false; }
   return true;
 }
 
@@ -1385,6 +1398,7 @@ async function tradeCycle(eligible) {
     if (qty < step) continue;
     const cost = +(qty * c.price).toFixed(4);
     if (cost > budget + 1e-9) continue; // never exceed the per-trade cap
+    if (cost < S.minPerTrade - 1e-9) continue; // below the minimum bet
     const ok = S.mode === 'paper' ? paperTrade(c, qty, cost) : await liveTrade(c, qty, cost, budget);
     if (ok) made++;
   }
@@ -1495,7 +1509,7 @@ function control(action) {
     case 'start':
     case 'resume':
       if (settings.mode === 'live' && !pm.hasKeys()) throw new Error('Add your Polymarket US API key in Settings first.');
-      if (remaining() < 0.5) throw new Error('Budget is used up. Raise the total spending limit or start a new budget.');
+      if (remaining() < minLeft()) throw new Error('Budget is used up. Raise the total spending limit or start a new budget.');
       state.running = true; state.pausedReason = '';
       log('info', `Auto-trader started (${settings.mode} mode, ${money(settings.maxPerTrade)}/trade, ${money(remaining())} budget left).`);
       scan.next = Math.min(scan.next, Date.now() + 1000);
@@ -1523,7 +1537,7 @@ function control(action) {
 function updateSettings(p) {
   const S = { ...settings };
   const numIn = (k, lo, hi) => { if (p[k] == null) return; const v = Number(p[k]); if (!Number.isFinite(v) || v < lo || v > hi) throw new Error(`${k} must be between ${lo} and ${hi}`); S[k] = v; };
-  numIn('maxPerTrade', 0.5, 10000); numIn('totalLimit', 1, 100000);
+  numIn('minPerTrade', 0.01, 10000); numIn('maxPerTrade', 0.5, 10000); numIn('totalLimit', 1, 100000);
   numIn('priceMin', 0.02, 0.97); numIn('priceMax', 0.03, 0.98); numIn('minProb', 0.3, 0.99); numIn('minEdge', 0, 0.5);
   numIn('maxHoursToResolve', 1, 240); numIn('scanMinutes', 2, 120); numIn('maxTradesPerScan', 1, 5);
   if (p.allowNo != null) S.allowNo = !!p.allowNo;
@@ -1533,6 +1547,7 @@ function updateSettings(p) {
   }
   if (S.priceMin >= S.priceMax) throw new Error('Minimum price must be below maximum price');
   if (S.maxPerTrade > S.totalLimit) throw new Error('Per-trade limit cannot be larger than the total spending limit');
+  if (S.minPerTrade > S.maxPerTrade) throw new Error('Minimum bet cannot be larger than the max per trade');
   if (p.dataProxy != null) {
     const v = String(p.dataProxy).trim();
     if (v && !/^https:\/\/[^\s]+$/.test(v)) throw new Error('Proxy must start with https://');
@@ -1635,7 +1650,7 @@ function view() {
     demo: store.DEMO, conn, rememberKey, auth: accountInfo, dataVersion,
     hasKeys: pm.hasKeys(), keyId: keys.keyId ? keys.keyId.slice(0, 6) + '…' + keys.keyId.slice(-4) : '',
     settings,
-    budget: { limit: settings.totalLimit, spent: B.spent, remaining: Math.max(0, remaining()), cycle: B.cycle, perTrade: settings.maxPerTrade },
+    budget: { limit: settings.totalLimit, spent: B.spent, remaining: Math.max(0, remaining()), cycle: B.cycle, perTrade: settings.maxPerTrade, minTrade: settings.minPerTrade },
     pnl: { ...pnlNow, history: B.pnlHistory },
     benchmarks: { next: next.find((g) => g > 0) ?? null, lossLimit: next.find((g) => g < 0) ?? null, reached: B.reached },
     positions, trades: B.trades.slice(0, 300),
@@ -1994,7 +2009,7 @@ const C = __m.cloud;
     const limitHit = /spending limit/i.test(S.pausedReason);
     const next = S.scan.next ? dur(S.scan.next - S.now) : '—';
     if (S.running) {
-      c.innerHTML = `<div class="msg"><b>Auto-trader is running (${S.mode === 'live' ? 'real money' : 'paper'})</b><span class="small">${S.scan.running ? 'Scanning now…' : 'Next scan in ' + next} · up to ${usd(S.budget.perTrade)} per trade · keep this tab open</span></div><div class="acts"><button class="btn line" data-act="pause">Pause</button></div>`;
+      c.innerHTML = `<div class="msg"><b>Auto-trader is running (${S.mode === 'live' ? 'real money' : 'paper'})</b><span class="small">${S.scan.running ? 'Scanning now…' : 'Next scan in ' + next} · ${usd(S.budget.minTrade)}–${usd(S.budget.perTrade)} per trade · keep this tab open</span></div><div class="acts"><button class="btn line" data-act="pause">Pause</button></div>`;
     } else if (limitHit) {
       c.innerHTML = `<div class="msg"><b>Stopped: total spending limit reached</b><span class="small">${usd(S.budget.spent)} of ${usd(S.budget.limit)} used. Start a new budget or raise the limit to resume.</span></div><div class="acts"><button class="btn line" data-goto="settings">Raise limit</button><button class="btn" data-act="new-budget-resume">New budget &amp; resume</button></div>`;
     } else {
@@ -2019,7 +2034,7 @@ const C = __m.cloud;
     $('#budgetMeter').className = 'meter' + (used > 85 ? ' warn' : '');
     $('#budgetMeter').firstElementChild.style.width = used + '%';
     $('#budgetSpent').textContent = usd(b.spent);
-    $('#budgetPer').textContent = usd(b.perTrade);
+    $('#budgetPer').textContent = `${usd(b.minTrade)}–${usd(b.perTrade)}`;
     $('#cycleLbl').textContent = b.cycle > 1 ? `cycle ${b.cycle}` : '';
 
     // goals
@@ -2195,7 +2210,7 @@ const C = __m.cloud;
     $$('.seg button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === S.mode));
     if (!formLoaded) {
       const s = S.settings;
-      $('#maxPerTrade').value = s.maxPerTrade; $('#totalLimit').value = s.totalLimit;
+      $('#minPerTrade').value = s.minPerTrade; $('#maxPerTrade').value = s.maxPerTrade; $('#totalLimit').value = s.totalLimit;
       $('#priceMin').value = s.priceMin; $('#priceMax').value = s.priceMax;
       $('#minProb').value = Math.round(s.minProb * 100); $('#minEdge').value = Math.round(s.minEdge * 100);
       $('#maxHours').value = s.maxHoursToResolve; $('#scanMinutes').value = s.scanMinutes; $('#perScan').value = s.maxTradesPerScan;
@@ -2219,7 +2234,7 @@ const C = __m.cloud;
     act(async () => { await api('/api/settings', { benchmarks: next }); goalsDraft = next; $('#goalInput').value = ''; }, 'Benchmark added');
   };
   $('#rearm').onclick = () => act(() => api('/api/control', { action: 'reset-benchmarks' }), 'Benchmarks re-armed');
-  $('#saveLimits').onclick = () => act(() => api('/api/settings', { maxPerTrade: Number($('#maxPerTrade').value), totalLimit: Number($('#totalLimit').value) }), 'Limits saved');
+  $('#saveLimits').onclick = () => act(() => api('/api/settings', { minPerTrade: Number($('#minPerTrade').value), maxPerTrade: Number($('#maxPerTrade').value), totalLimit: Number($('#totalLimit').value) }), 'Limits saved');
   $('#newBudget').onclick = async () => {
     if (await confirmBox('Start a new budget?', `The spent counter goes back to $0, so the trader can spend up to <b>${usd(S.settings.totalLimit)}</b> more. Open positions and history are kept.`, 'Start new budget'))
       act(() => api('/api/control', { action: 'new-budget' }), 'New budget started');
