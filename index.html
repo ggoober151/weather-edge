@@ -512,8 +512,8 @@ const pub = (path, params) => {
   return request(via);
 };
 
-async function search(query, limit = 50) {
-  const r = await pub('/v1/search', { query, limit });
+async function search(query, limit = 50, offset = 0) {
+  const r = await pub('/v1/search', { query, limit, offset: offset || undefined });
   return r.events || [];
 }
 async function events(params) {
@@ -653,16 +653,32 @@ async function alerts() {
 }
 
 // ---------- per-city forecast bundle ----------
-async function cityForecast(city, stationOverride) {
-  const station = stationOverride || city.station;
-  return cached('fc:' + city.id + ':' + station, 15 * 60e3, async () => {
-    const out = { city: city.name, station, tz: null, days: {}, obs: null, sources: [], errors: [] };
+// Location of any NWS observing station (e.g. KNYC Central Park, KMDW Chicago Midway).
+async function stationLoc(id) {
+  return cached('st:' + id, 24 * 3600e3, async () => {
+    const known = CITIES.find((c) => c.station === id);
+    try {
+      const j = await getJSON(`${NWS}/stations/${id}`);
+      const [lon, lat] = j.geometry?.coordinates || [];
+      if (Number.isFinite(lat) && Number.isFinite(lon)) return { station: id, name: j.properties?.name || id, lat, lon, tz: j.properties?.timeZone || null, st: known?.st || '' };
+    } catch { /* fall back to the built-in list */ }
+    if (known) return { station: id, name: known.name, lat: known.lat, lon: known.lon, tz: null, st: known.st };
+    throw new Error('Unknown weather station ' + id);
+  });
+}
+
+async function cityForecast(loc) {
+  const station = loc.station;
+  return cached('fc:' + station, 15 * 60e3, async () => {
+    const city = loc;
+    const out = { city: loc.name, station, st: loc.st || '', tz: null, days: {}, obs: null, sources: [], errors: [] };
     const day = (d) => (out.days[d] ||= { high: {}, low: {}, pop: {} });
 
     // 1) NWS official forecast
     try {
-      const pt = await cached('pt:' + city.id, 24 * 3600e3, () => getJSON(`${NWS}/points/${city.lat.toFixed(4)},${city.lon.toFixed(4)}`));
-      out.tz = pt.properties?.timeZone || out.tz;
+      const pt = await cached('pt:' + city.lat.toFixed(4) + ',' + city.lon.toFixed(4), 24 * 3600e3, () => getJSON(`${NWS}/points/${city.lat.toFixed(4)},${city.lon.toFixed(4)}`));
+      out.tz = pt.properties?.timeZone || loc.tz || out.tz;
+      out.st ||= pt.properties?.relativeLocation?.properties?.state || '';
       const fc = await getJSON(pt.properties.forecast);
       const periods = fc.properties?.periods || [];
       for (const p of periods) {
@@ -729,7 +745,7 @@ async function cityForecast(city, stationOverride) {
   });
 }
 
-module.exports = { CITIES, findCity, alerts, cityForecast, localParts };
+module.exports = { CITIES, findCity, alerts, stationLoc, cityForecast, localParts };
 
 return module.exports; })();
 __m.model = (() => { const module = { exports: {} };
@@ -756,7 +772,7 @@ function parseEventTitle(title, refDate = new Date()) {
   else if (/\bsnow/i.test(t)) kind = 'snow';
   else if (/temperature/i.test(t)) kind = 'high';
   const cm = t.match(/\bin ([A-Za-z][A-Za-z .']+?)(?:\s+on\b|\s+for\b|\s+be\b|\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\?|,|$)/i);
-  const dm = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?/i);
+  const dm = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?!\d)(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?/i);
   let date = null;
   if (dm) {
     const m = MONTHS[dm[1].toLowerCase()];
@@ -776,12 +792,16 @@ function parseBucket(text) {
   const N = '(-?\\d+(?:\\.\\d+)?)';
   const U = '\\s*°?\\s*[FC]?\\s*';
   let m;
+  const whole = t.trim();
+  // Short outcome titles as Polymarket US writes them: "84 to 85", "84-85°F", "84"
+  if ((m = whole.match(new RegExp('^' + N + U + '(?:-|to|through)\\s*' + N + '\\s*°?\\s*[FC]?$', 'i')))) return { lo: Math.min(+m[1], +m[2]), hi: Math.max(+m[1], +m[2]), unit };
+  if ((m = whole.match(new RegExp('^' + N + '\\s*°?\\s*[FC]?$', 'i')))) return { lo: +m[1], hi: +m[1], unit };
   if ((m = t.match(new RegExp(N + U + '(?:or|and)\\s*(?:below|lower|less|under|colder)', 'i')))) return { lo: -Infinity, hi: +m[1], unit };
   if ((m = t.match(new RegExp(N + U + '(?:or|and)\\s*(?:above|higher|more|over|warmer)', 'i')))) return { lo: +m[1], hi: Infinity, unit };
   if ((m = t.match(new RegExp('(?:≤|<=)\\s*' + N)))) return { lo: -Infinity, hi: +m[1], unit };
   if ((m = t.match(new RegExp('(?:≥|>=)\\s*' + N)))) return { lo: +m[1], hi: Infinity, unit };
-  if ((m = t.match(new RegExp('(?:below|under|less than|<)\\s*' + N + '\\s*°', 'i')))) return { lo: -Infinity, hi: +m[1] - 1, unit };
-  if ((m = t.match(new RegExp('(?:above|over|more than|>)\\s*' + N + '\\s*°', 'i')))) return { lo: +m[1] + 1, hi: Infinity, unit };
+  if ((m = t.match(new RegExp('(?:below|under|less than|<)\\s*' + N + '\\s*(?:°|[FC]\\b|$)', 'i')))) return { lo: -Infinity, hi: +m[1] - 1, unit };
+  if ((m = t.match(new RegExp('(?:above|over|more than|>)\\s*' + N + '\\s*(?:°|[FC]\\b|$)', 'i')))) return { lo: +m[1] + 1, hi: Infinity, unit };
   if ((m = t.match(new RegExp('(?:between\\s*)?' + N + U + '(?:-|to|through|and)\\s*' + N + '\\s*°', 'i')))) return { lo: Math.min(+m[1], +m[2]), hi: Math.max(+m[1], +m[2]), unit };
   if ((m = t.match(new RegExp(N + '\\s*-\\s*' + N + '\\s*[FC]\\b')))) return { lo: Math.min(+m[1], +m[2]), hi: Math.max(+m[1], +m[2]), unit };
   if ((m = t.match(new RegExp(N + '\\s*°\\s*[FC]?')))) return { lo: +m[1], hi: +m[1], unit };
@@ -857,13 +877,14 @@ __m.mock = (() => { const module = { exports: {} };
 // without an API key or internet. Nothing here talks to Polymarket.
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const CITY = {
-  nyc: { title: 'NYC', tz: 'America/New_York', hi: 41, lo: 31, st: 'KLGA' },
-  chi: { title: 'Chicago', tz: 'America/Chicago', hi: 29, lo: 18, st: 'KORD' },
-  dal: { title: 'Dallas', tz: 'America/Chicago', hi: 58, lo: 40, st: 'KDAL' },
-  mia: { title: 'Miami', tz: 'America/New_York', hi: 79, lo: 68, st: 'KMIA' },
-  den: { title: 'Denver', tz: 'America/Denver', hi: 47, lo: 24, st: 'KDEN' },
+  nyc: { title: 'NYC', tz: 'America/New_York', hi: 41, lo: 31, st: 'KNYC', lat: 40.7789, lon: -73.9692, place: 'Central Park', full: 'New York City' },
+  chi: { title: 'Chicago', tz: 'America/Chicago', hi: 29, lo: 18, st: 'KMDW', lat: 41.7868, lon: -87.7522, place: 'Chicago Midway Airport', full: 'Chicago' },
+  dal: { title: 'Dallas', tz: 'America/Chicago', hi: 58, lo: 40, st: 'KDAL', lat: 32.8471, lon: -96.8518, place: 'Dallas Love Field', full: 'Dallas' },
+  mia: { title: 'Miami', tz: 'America/New_York', hi: 79, lo: 68, st: 'KMIA', lat: 25.7959, lon: -80.287, place: 'Miami International Airport', full: 'Miami' },
+  den: { title: 'Denver', tz: 'America/Denver', hi: 47, lo: 24, st: 'KDEN', lat: 39.8561, lon: -104.6737, place: 'Denver International Airport', full: 'Denver' },
+  sjc: { title: 'San Jose', tz: 'America/Los_Angeles', hi: 58, lo: 41, st: 'KSJC', lat: 37.3626, lon: -121.9291, place: 'San Jose International Airport', full: 'San Jose' },
 };
-const COORD = { '40.7769,-73.8740': 'nyc', '41.9786,-87.9048': 'chi', '32.8471,-96.8518': 'dal', '25.7959,-80.2870': 'mia', '39.8561,-104.6737': 'den' };
+const COORD = Object.fromEntries(Object.entries(CITY).map(([id, c]) => [`${c.lat.toFixed(4)},${c.lon.toFixed(4)}`, id]));
 
 function hash(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 function rnd(seed) { let x = hash(String(seed)) || 1; return () => ((x = Math.imul(x ^ (x >>> 15), 2246822507) ^ Math.imul(x ^ (x >>> 13), 3266489909)), (x >>> 0) / 4294967296); }
@@ -874,9 +895,11 @@ function localDate(tz, offsetDays = 0) {
 const Phi = (z) => 0.5 * (1 + Math.tanh(0.7978845608 * (z + 0.044715 * z ** 3)));
 
 const drift = {}; // per-market price drift so the P/L chart moves
+// Same shape as Polymarket US daily temperature events (category "climate", titles like "84 to 85").
 function events() {
   const out = [];
   for (const [id, c] of Object.entries(CITY)) {
+    const code = id;
     for (const off of [0, 1, 2]) {
       for (const kind of ['high', 'low']) {
         if (kind === 'low' && off === 0) continue;
@@ -886,24 +909,30 @@ function events() {
         const r = rnd(id + date + kind);
         const crowd = base + (r() - 0.5) * 4; // the market's belief is a bit off from the forecast
         const sd = 2 + off * 0.8;
-        const slugBase = `${kind === 'high' ? 'highest' : 'lowest'}-temperature-in-${c.title.toLowerCase()}-on-${MONTHS[m - 1].toLowerCase()}-${d}-${y}`;
+        const evSlug = `temp-${code}${kind}-${date}`;
+        const word = kind === 'high' ? 'highest' : 'lowest';
         const start = Math.round(base) - 5 - ((Math.round(base) - 5) % 2 === 0 ? 0 : 1);
-        const markets = [];
         const buckets = [[-Infinity, start - 1]];
         for (let lo = start; lo < start + 10; lo += 2) buckets.push([lo, lo + 1]);
         buckets.push([start + 10, Infinity]);
-        for (const [lo, hi] of buckets) {
-          const label = lo === -Infinity ? `${hi}°F or below` : hi === Infinity ? `${lo}°F or higher` : `${lo}-${hi}°F`;
-          const slug = `${slugBase}-${lo === -Infinity ? 'lte' + hi : hi === Infinity ? 'gte' + lo : lo + '-' + hi}`;
+        const markets = buckets.map(([lo, hi]) => {
+          const title = lo === -Infinity ? `${hi} or below` : hi === Infinity ? `${lo} or above` : `${lo} to ${hi}`;
+          const slug = `tc-${evSlug}-${lo === -Infinity ? 'lt' + (hi + 1) : hi === Infinity ? 'gte' + lo : 'gte' + lo + 'lt' + hi}f`;
           const p = Phi(((hi === Infinity ? 999 : hi + 0.5) - crowd) / sd) - Phi(((lo === -Infinity ? -999 : lo - 0.5) - crowd) / sd);
           const price = Math.min(0.97, Math.max(0.02, +p.toFixed(2)));
           drift[slug] ??= { p: price };
-          markets.push({ id: hash(slug), slug, question: `Will the ${kind === 'high' ? 'highest' : 'lowest'} temperature in ${c.title} on ${MONTHS[m - 1]} ${d} be ${label}?`, subtitle: label, status: 'MARKET_STATUS_OPEN', active: true, closed: false, orderPriceMinTickSize: 0.01, minimumTradeQty: 1, marketSides: [{ long: true, description: label, price: String(price) }, { long: false, description: 'No', price: String(+(1 - price).toFixed(2)) }] });
-        }
-        out.push({ id: hash(slugBase), slug: slugBase, title: `${kind === 'high' ? 'Highest' : 'Lowest'} temperature in ${c.title} on ${MONTHS[m - 1]} ${d}?`, description: `Resolves to the ${kind === 'high' ? 'highest' : 'lowest'} temperature recorded at the airport station (${c.st}).`, category: 'Weather', active: true, closed: false, endDate: date + 'T23:59:00Z', markets });
+          return { id: hash(slug), slug, title, titleShort: title, question: `${kind === 'high' ? 'Highest' : 'Lowest'} temperature in ${c.title} on ${MONTHS[m - 1]} ${d}?`,
+            description: `Will the ${word} temperature recorded at ${c.place} (${c.st}) in ${c.full} for ${date} be ${title}? Resolves using the NWS Climatological Report (Daily).`,
+            status: 'MARKET_STATUS_OPEN', active: true, closed: false, orderPriceMinTickSize: 0.01, minimumTradeQty: 1,
+            marketSides: [{ long: true, description: 'Yes', price: String(price) }, { long: false, description: 'No', price: String(+(1 - price).toFixed(2)) }] };
+        });
+        out.push({ id: hash(evSlug), slug: evSlug, title: `${kind === 'high' ? 'Highest' : 'Lowest'} temperature in ${c.title} on ${MONTHS[m - 1]} ${d}?`, category: 'climate', active: true, closed: false, endDate: date + 'T23:59:00Z', markets });
       }
     }
   }
+  // A monthly market (needs a different model, so the scanner should skip it)
+  out.push({ id: 1, slug: 'temp-sjc-dec', title: 'Will the temperature in San Jose (SJC Airport) drop below 40F in December 2026?', category: 'climate', active: true, closed: false,
+    markets: [{ slug: 'tc-temp-sjc-dec-lt40', title: 'Below 40F', question: 'Will the temperature in San Jose (SJC Airport) drop below 40F in December 2026?', status: 'MARKET_STATUS_OPEN', marketSides: [{ long: true, description: 'Yes', price: '0.4' }, { long: false, description: 'No', price: '0.6' }] }] });
   return out;
 }
 
@@ -978,6 +1007,8 @@ function install() {
       const pt = u.pathname.match(/^\/points\/(.+)$/);
       if (pt) { const id = COORD[pt[1]]; if (!id) return json({}, 404); return json({ properties: { forecast: `https://api.weather.gov/gridpoints/MOCK/1,1/forecast?c=${id}`, timeZone: CITY[id].tz } }); }
       if (u.pathname.includes('/forecast')) return json(forecastFor(u.searchParams.get('c')));
+      const meta = u.pathname.match(/^\/stations\/(K[A-Z]{3})$/);
+      if (meta) { const c = Object.values(CITY).find((x) => x.st === meta[1]); return c ? json({ geometry: { coordinates: [c.lon, c.lat] }, properties: { name: c.place, timeZone: c.tz } }) : json({}, 404); }
       const st = u.pathname.match(/^\/stations\/(K[A-Z]{3})\/observations$/);
       if (st) {
         const id = Object.keys(CITY).find((k) => CITY[k].st === st[1]);
@@ -1043,7 +1074,7 @@ let keys = store.load('keys.json', { keyId: '', secret: '' });
 let rememberKey = !!keys.keyId;
 let conn = { checking: false, at: null, items: [] };
 pm.setProxy(settings.dataProxy);
-let scan = { at: null, next: Date.now() + 3000, running: false, durationMs: 0, errors: [], events: [], scouted: [], marketsFound: 0, bbo: {} };
+let scan = { coverage: null, at: null, next: Date.now() + 3000, running: false, durationMs: 0, errors: [], events: [], scouted: [], marketsFound: 0, bbo: {} };
 let account = { balance: null, positions: [], error: null };
 let pnlNow = { total: 0, realized: 0, unrealized: 0 };
 
@@ -1081,9 +1112,12 @@ const CERTAINTY = { Observed: 0.99, Likely: 0.8, Possible: 0.5, Unlikely: 0.15 }
 const SEVERITY = { Extreme: 4, Severe: 3, Moderate: 2, Minor: 1 };
 const URGENCY = { Immediate: 1, Expected: 0.8, Future: 0.5, Past: 0.1 };
 
-function marketLabel(m) {
+function sideText(m) {
   const long = (m.marketSides || []).find((s) => s.long === true) || (m.marketSides || [])[0];
-  return m.subtitle || long?.description || m.title || m.question || m.slug;
+  return long?.description && !/^(yes|no)$/i.test(String(long.description).trim()) ? long.description : '';
+}
+function marketLabel(m) {
+  return m.subtitle || m.titleShort || m.title || sideText(m) || m.question || m.slug;
 }
 function longPrice(m) {
   const long = (m.marketSides || []).find((s) => s.long === true);
@@ -1098,12 +1132,26 @@ async function runScan() {
   const t0 = Date.now();
   const errors = [];
   try {
-    // 1) Find weather markets on Polymarket US
+    // 1) Find weather markets on Polymarket US: many searches, paged, plus the climate category
     const evMap = new Map();
     const add = (evs) => { for (const e of evs || []) if (e?.slug && !evMap.has(e.slug)) evMap.set(e.slug, e); };
-    await Promise.all(['highest temperature', 'lowest temperature', 'temperature', 'weather', 'rain', 'snow'].map((q) =>
-      pm.search(q, 50).then(add).catch((e) => errors.push('Polymarket search: ' + e.message))));
-    await pm.events({ categories: ['weather', 'climate', 'Weather', 'Climate'], active: true, closed: false, limit: 100 }).then(add).catch(() => {});
+    const PAGE = 100;
+    const pageThrough = async (fetchPage, label, maxPages = 5) => {
+      for (let pg = 0; pg < maxPages; pg++) {
+        let evs;
+        try { evs = await fetchPage(pg); } catch (e) { errors.push(label + ': ' + e.message); return; }
+        const before = evMap.size;
+        add(evs);
+        if (!evs?.length || evs.length < PAGE || evMap.size === before) return; // no more pages
+      }
+    };
+    const QUERIES = ['highest temperature', 'lowest temperature', 'temperature', 'temp', 'high temp', 'low temp', 'degrees', 'weather', 'climate', 'rain', 'snow', 'precipitation', 'hurricane'];
+    await pool(QUERIES, 4, (q) => pageThrough((pg) => pm.search(q, PAGE, pg * PAGE), 'Polymarket search'));
+    // The category list is large if the filter is ignored, so stop unless it really returns weather events.
+    await pageThrough(async (pg) => {
+      const evs = await pm.events({ categories: ['climate', 'weather'], active: true, closed: false, limit: PAGE, offset: pg * PAGE });
+      return evs.some((e) => /climate|weather/i.test(e.category || '')) ? evs : [];
+    }, 'Polymarket climate list', 3);
 
     // Fill in markets for events that came back without them
     const thin = [...evMap.values()].filter((e) => !Array.isArray(e.markets) || !e.markets.length).map((e) => e.slug);
@@ -1111,34 +1159,46 @@ async function runScan() {
       await pm.events({ slug: thin.slice(i, i + 20) }).then((evs) => evs.forEach((e) => e?.slug && evMap.set(e.slug, e))).catch(() => {});
     }
 
-    // 2) Parse each event into city/date/kind and attach forecasts
+    // 2) Work out kind, date and settlement station for each daily weather event
     const groups = [];
+    let skippedNoStation = 0, skippedNoDate = 0;
     for (const ev of evMap.values()) {
       if (ev.closed || ev.archived || ev.ended) continue;
-      const info = model.parseEventTitle(ev.title || ev.slug);
+      const title = ev.title || '';
+      const info = model.parseEventTitle(title || ev.slug);
       if (!info.kind) continue;
-      const city = wx.findCity(info.cityText) || wx.findCity(ev.title);
-      if (!city) continue;
-      const stMatch = String(ev.description || ev.resolutionSource || '').match(/\(?\b(K[A-Z]{3})\b\)?/);
-      const date = info.date || String(ev.eventDate || ev.endDate || '').slice(0, 10);
-      if (!date) continue;
-      groups.push({ ev, info, city, date, station: stMatch ? stMatch[1] : city.station });
+      const slugDate = String(ev.slug || '').match(/(\d{4}-\d{2}-\d{2})/);
+      const date = slugDate ? slugDate[1] : info.date;
+      if (!date) { skippedNoDate++; continue; } // monthly / yearly markets need a different model
+      const text = [ev.description, ev.resolutionSource, ...(ev.markets || []).slice(0, 3).map((m) => m.description)].join(' ');
+      const stMatch = text.match(/\b(K[A-Z]{3})\b/);
+      const known = wx.findCity(info.cityText) || wx.findCity(title);
+      const station = stMatch ? stMatch[1] : known?.station;
+      if (!station) { skippedNoStation++; continue; }
+      groups.push({ ev, info, date, station, cityName: known?.name || info.cityText, knownSt: known?.st });
     }
 
-    const fcByKey = {};
-    await pool([...new Set(groups.map((g) => g.city.id + '|' + g.station))], 4, async (key) => {
-      const [id, station] = key.split('|');
-      const city = wx.CITIES.find((c) => c.id === id);
-      const fc = await wx.cityForecast(city, station);
-      fcByKey[key] = fc;
-      fc.errors.forEach((e) => errors.push(`${city.name}: ${e}`));
+    // Forecasts per settlement station (any NWS station works, not just a fixed city list)
+    const fcBy = {};
+    await pool([...new Set(groups.map((g) => g.station))], 4, async (station) => {
+      try {
+        const loc = await wx.stationLoc(station);
+        const fc = await wx.cityForecast(loc);
+        fcBy[station] = fc;
+        fc.errors.forEach((e) => errors.push(`${station}: ${e}`));
+      } catch (e) { errors.push(`${station}: ${e.message}`); }
     });
+    for (const g of groups) {
+      const fc = fcBy[g.station];
+      g.city = { id: g.station, name: g.cityName, st: fc?.st || g.knownSt || '', station: g.station };
+    }
+    scan.coverage = { events: evMap.size, daily: groups.length, stations: Object.keys(fcBy).length, skippedNoStation, skippedNoDate };
 
     // 3) Price every open market in range
     const now = Date.now();
     const markets = [];
     for (const g of groups) {
-      const fc = fcByKey[g.city.id + '|' + g.station];
+      const fc = fcBy[g.station];
       if (!fc) continue;
       const endOfDay = Date.parse(g.date + 'T23:59:00Z') + tzOffsetMs(fc.tz, g.date);
       const hours = (endOfDay - now) / 3.6e6;
@@ -1151,7 +1211,7 @@ async function runScan() {
         if (!m?.slug || !isOpen(m)) continue;
         let prob = null, bucket = null;
         if (est?.ok) {
-          for (const txt of [m.subtitle, marketLabel(m), m.title, m.question]) { bucket = model.parseBucket(txt); if (bucket) break; }
+          for (const txt of [m.subtitle, m.titleShort, m.title, sideText(m), m.question]) { bucket = model.parseBucket(txt); if (bucket) break; }
           if (bucket) prob = model.bucketProb(est, bucket);
         } else if (pRain != null && /\brain\b|precip/i.test(m.question || m.title || g.ev.title)) prob = pRain;
         if (prob == null) continue;
@@ -1161,9 +1221,10 @@ async function runScan() {
 
     // Order books (best bid/ask), plus anything we hold
     const held = Object.keys(book().positions).filter((s) => book().positions[s].status === 'open');
-    const slugs = [...new Set([...markets.map((x) => x.m.slug).slice(0, 160), ...held])];
+    markets.sort((a, b) => a.g.hours - b.g.hours); // soonest first, so the price-check cap keeps the nearest days
+    const slugs = [...new Set([...markets.map((x) => x.m.slug).slice(0, 600), ...held])];
     const bbo = {};
-    await pool(slugs, 8, async (s) => { try { bbo[s] = await pm.bbo(s); } catch (e) { bbo[s] = { error: e.message, status: e.status }; } });
+    await pool(slugs, 10, async (s) => { try { bbo[s] = await pm.bbo(s); } catch (e) { bbo[s] = { error: e.message, status: e.status }; } });
     scan.bbo = bbo;
 
     // 4) Score both sides of each market
@@ -1201,7 +1262,7 @@ async function runScan() {
       }
     }
     scouted.sort((a, b) => (b.eligible - a.eligible) || (a.eligible ? b.prob - a.prob || b.edge - a.edge : (b.edge || -9) - (a.edge || -9)));
-    scan.scouted = scouted.slice(0, 120);
+    scan.scouted = scouted.slice(0, 400);
     scan.marketsFound = markets.length;
 
     // 5) Weather events: NWS alerts + forecast-vs-market rows
@@ -1656,7 +1717,7 @@ function view() {
     positions, trades: B.trades.slice(0, 300),
     account: settings.mode === 'live' ? account : null,
     events: scan.events, scouted: scan.scouted,
-    scan: { at: scan.at, next: scan.next, running: scan.running, durationMs: scan.durationMs, errors: scan.errors, marketsFound: scan.marketsFound },
+    scan: { coverage: scan.coverage, at: scan.at, next: scan.next, running: scan.running, durationMs: scan.durationMs, errors: scan.errors, marketsFound: scan.marketsFound },
     log: state.log.slice(0, 120),
   };
 }
@@ -2141,7 +2202,8 @@ const C = __m.cloud;
   function renderScouted() {
     if (!S) return;
     const list = S.scouted.filter((x) => filter === 'all' || (filter === 'ready' ? x.eligible : x.risk === 'Medium'));
-    $('#scanInfo').textContent = S.scan.at ? `Last scan ${clock(S.scan.at)} · ${S.scan.marketsFound} outcomes priced · next in ${dur(S.scan.next - S.now)}` : 'First scan running…';
+    const cv = S.scan.coverage;
+    $('#scanInfo').textContent = S.scan.at ? `Last scan ${clock(S.scan.at)} · ${cv ? `${cv.events} weather events found, ${cv.daily} daily markets at ${cv.stations} weather stations · ` : ''}${S.scan.marketsFound} outcomes priced · next in ${dur(S.scan.next - S.now)}` : 'First scan running…';
     $('#scoutBody').innerHTML = list.length ? list.map((x) => `<tr>
       ${td('Market', `<div class="t">${esc(x.outcome)}</div><div class="s">${esc(x.event)}${fin(x.mu) ? ` · forecast ${x.mu.toFixed(1)}° ±${x.sigma.toFixed(1)}` : ''}</div>`)}
       ${td('Side', `<span class="badge ${x.side}">${x.side}</span>`)}
